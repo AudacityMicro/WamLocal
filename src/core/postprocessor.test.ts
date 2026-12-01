@@ -65,11 +65,38 @@ it("defaults posted filenames to the descriptive job name", () => {
   });
   expect(postJob(job).map((f) => f.filename)).toEqual([
     "Mounting plate revision 2 - Sheet 1.gcode",
-    "Mounting plate revision 2 - Sheet 2.gcode",
+    "Second.gcode",
   ]);
   expect(postJob(job, "second-sheet")[0].filename).toBe(
-    "Mounting plate revision 2 - Sheet 2.gcode",
+    "Second.gcode",
   );
+});
+it("posts a named sheet under its sanitized name and removes automatic date prefixes", () => {
+  const job = fixture();
+  job.name = "2026-12-01 · Aluminum 6061 · 0.02 in";
+  expect(postJob(job)[0].filename).toBe("Aluminum 6061 · 0_02 in.gcode");
+  job.sheets[0].name = "Customer bracket rev.2";
+  expect(postJob(job)[0].filename).toBe("Customer bracket rev_2.gcode");
+  expect(postJob(job, job.sheets[0].id)[0].filename).toBe(
+    "Customer bracket rev_2.gcode",
+  );
+});
+it("keeps colliding sheet filenames unique and stable for single-sheet posting", () => {
+  const job = fixture();
+  job.parts[0].quantity = 2;
+  job.sheets[0].name = "Plate:1";
+  job.sheets.push({
+    ...structuredClone(job.sheets[0]),
+    id: "second-sheet",
+    name: "plate?1",
+    placements: job.sheets[0].placements.map((p) => ({ ...p, id: p.id + "-2" })),
+  });
+  const files = postJob(job);
+  expect(files.map((f) => f.filename)).toEqual([
+    "Plate_1.gcode",
+    "plate_1 - 2.gcode",
+  ]);
+  expect(postJob(job, "second-sheet")[0].filename).toBe(files[1].filename);
 });
 /** Independent controller-state replay: no G0 with power, no unpowered G1. */
 function replay(source: string) {

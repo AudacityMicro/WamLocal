@@ -19,8 +19,13 @@ export function safeFileStem(value: string) {
   }
   return result.trimEnd();
 }
-export function jobFilename(value: string) {
-  return safeFileStem(value.replace(/\.wam$/i, "")) + ".wam";
+// Automatic job titles retain their date in the workspace, not in filenames.
+function withoutJobDate(value: string) {
+  return value.replace(/^\d{4}-\d{2}-\d{2}\s*·\s*/, "");
+}
+export function jobFilename(value: string, omitJobDate = false) {
+  const stem = value.replace(/\.wam$/i, "");
+  return safeFileStem(omitJobDate ? withoutJobDate(stem) : stem) + ".wam";
 }
 export function downloadFilename(value: string) {
   const match = value.match(/\.([a-z0-9]+)$/i);
@@ -34,8 +39,33 @@ export function cutFilename(
   sheetIndex: number,
   sheetCount: number,
 ) {
-  const stem = safeFileStem(jobName.replace(/\.gcode$/i, ""));
+  const stem = safeFileStem(withoutJobDate(jobName.replace(/\.gcode$/i, "")));
   return `${stem}${sheetCount > 1 ? ` - Sheet ${sheetIndex}` : ""}.gcode`;
+}
+/** Allocate across the entire job so Post sheet and Post all agree. */
+export function sheetCutFilenames(
+  jobName: string,
+  sheets: readonly { name: string }[],
+) {
+  const names = sheets.map((sheet, index) =>
+    sheet.name.trim() && !/^Sheet\s+\d+$/i.test(sheet.name.trim())
+      ? cutFilename(sheet.name, 1, 1)
+      : cutFilename(jobName, index + 1, sheets.length),
+  );
+  const reservedNames = new Set(names.map((name) => name.toLowerCase()));
+  const used = new Set<string>();
+  return names.map((name) => {
+    let unique = name;
+    let suffix = 2;
+    while (
+      used.has(unique.toLowerCase()) ||
+      (unique !== name && reservedNames.has(unique.toLowerCase()))
+    ) {
+      unique = `${name.slice(0, -6)} - ${suffix++}.gcode`;
+    }
+    used.add(unique.toLowerCase());
+    return unique;
+  });
 }
 export function validCutFilename(name: string) {
   if (

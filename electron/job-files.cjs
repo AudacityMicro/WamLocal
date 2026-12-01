@@ -46,7 +46,7 @@ function registerJobFiles({
       const tabbed = typeof documentId === "string";
       let file = tabbed ? documentPaths.get(documentId) : currentPath;
       if (saveAs || !file) {
-        const name = jobFilename(String(value?.name || "Untitled job"));
+        const name = jobFilename(String(value?.name || "Untitled job"), true);
         const result = await dialog.showSaveDialog(win, {
           title: "Save job",
           defaultPath: file || name,
