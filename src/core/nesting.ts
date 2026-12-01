@@ -189,7 +189,6 @@ export function packSheet(
   }
   const cfg = searchSettings(project.nesting);
   if (
-    cfg?.insideHoles ||
     (cfg && cfg.rotationStep !== 90) ||
     project.parts.some(
       (p) => p.locked || (p.rotationPolicy && p.rotationPolicy !== "free"),
@@ -239,32 +238,46 @@ export function packSheet(
     });
   };
   // Fast initial candidate; SVGnest handles actual-outline placement below.
-  const packer = new MaxRectsPacker(width, height, 0, {
-    smart: false,
-    pot: false,
-    square: false,
-    allowRotation,
-  });
-  for (const s of shapes) packer.add({ ...bounds(s.polygon), data: s.p.id });
   let best: Part[] = [];
-  for (const bin of packer.bins.filter(
-    (b) => !b.rects.some((r) => r.oversized),
-  )) {
-    const parts = shapes
-      .filter((s) => bin.rects.some((r) => r.data === s.p.id))
-      .map((s) => {
-        const r = bin.rects.find((r) => r.data === s.p.id)!;
-        const p = { ...s.p, rotation: s.p.rotation + (r.rot ? 90 : 0) };
-        const b = bounds(nestingFootprint(p, clearance(p)));
-        return { ...p, x: r.x + edge - b.x, y: r.y + edge - b.y };
+  // The greedy mixed-rotation choice can fill a long row and strand space
+  // needed by a second row. Compare uniform orientations before accepting it.
+  for (const orientation of allowRotation ? [null, 0, 90] : [0]) {
+    const packer = new MaxRectsPacker(width, height, 0, {
+      smart: false,
+      pot: false,
+      square: false,
+      allowRotation: orientation === null,
+    });
+    for (const s of shapes)
+      packer.add({
+        ...bounds(
+          orientation ? rotatePolygon(s.polygon, orientation) : s.polygon,
+        ),
+        data: s.p.id,
       });
-    if (
-      valid(parts) &&
-      (parts.length > best.length ||
-        (parts.length === best.length &&
-          layoutScore(parts, cfg.objective) < layoutScore(best, cfg.objective)))
-    )
-      best = parts;
+    for (const bin of packer.bins.filter(
+      (b) => !b.rects.some((r) => r.oversized),
+    )) {
+      const parts = shapes
+        .filter((s) => bin.rects.some((r) => r.data === s.p.id))
+        .map((s) => {
+          const r = bin.rects.find((r) => r.data === s.p.id)!;
+          const p = {
+            ...s.p,
+            rotation: s.p.rotation + (orientation ?? (r.rot ? 90 : 0)),
+          };
+          const b = bounds(nestingFootprint(p, clearance(p)));
+          return { ...p, x: r.x + edge - b.x, y: r.y + edge - b.y };
+        });
+      if (
+        valid(parts) &&
+        (parts.length > best.length ||
+          (parts.length === best.length &&
+            layoutScore(parts, cfg.objective) <
+              layoutScore(best, cfg.objective)))
+      )
+        best = parts;
+    }
   }
   const occupiedRatio =
     best.reduce(
@@ -286,6 +299,26 @@ export function packSheet(
       provider: "MaxRects + outline verification",
       timedOut: false,
     };
+  if (cfg.insideHoles) {
+    const advanced = advancedPack(
+      project,
+      allowRotation,
+      Math.max(0, deadline - Date.now()),
+    );
+    if (
+      advanced.parts.length > best.length ||
+      (advanced.parts.length === best.length &&
+        layoutScore(advanced.parts, cfg.objective) <
+          layoutScore(best, cfg.objective))
+    )
+      return advanced;
+    return {
+      ...advanced,
+      parts: best,
+      unplaced: project.parts.filter((p) => !best.some((b) => b.id === p.id)),
+      provider: "MaxRects orientation trials + outline verification",
+    };
+  }
   const bin = [
     { x: edge, y: edge },
     { x: project.stock.width - edge, y: edge },

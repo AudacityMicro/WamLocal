@@ -87,7 +87,8 @@ export function nestJobDetailed(
     ]),
   );
   for (const p of job.parts)
-    if (p.quantity > 0 && !p.contours.length) throw Error(`${p.name}: no geometry to nest`);
+    if (p.quantity > 0 && !p.contours.length)
+      throw Error(`${p.name}: no geometry to nest`);
   const retained = new Map(
     job.sheets.map((s) => [
       s.id,
@@ -97,8 +98,11 @@ export function nestJobDetailed(
   const setPartIds = job.parts.filter((p) => p.quantity > 0).map((p) => p.id);
   const balanced = (placements: Placement[]) => {
     const counts = new Map<string, number>();
-    for (const p of placements) counts.set(p.partId, (counts.get(p.partId) ?? 0) + 1);
-    return new Set(setPartIds.map((partId) => counts.get(partId) ?? 0)).size <= 1;
+    for (const p of placements)
+      counts.set(p.partId, (counts.get(p.partId) ?? 0) + 1);
+    return (
+      new Set(setPartIds.map((partId) => counts.get(partId) ?? 0)).size <= 1
+    );
   };
   if (cfg.completeSets) {
     for (const sheet of job.sheets)
@@ -197,7 +201,10 @@ export function nestJobDetailed(
       );
   }
   const consider = (candidate: Job) => {
-    if (cfg.completeSets && candidate.sheets.some((s) => !balanced(s.placements)))
+    if (
+      cfg.completeSets &&
+      candidate.sheets.some((s) => !balanced(s.placements))
+    )
       return false;
     const count = candidate.sheets.reduce((n, s) => n + s.placements.length, 0),
       used = candidate.sheets.filter((s) => s.placements.length),
@@ -344,14 +351,22 @@ export function nestJobDetailed(
         .slice(0, Math.max(0, limit - head.length));
       let batch = [...head, ...tail];
       if (cfg.completeSets) {
-        // Add one entire set atomically. A failed or timed-out attempt cannot
-        // commit the smaller members of an incomplete set to this sheet.
-        batch = setPartIds.flatMap((partId) =>
-          pool.find((e) => e.partId === partId) ?? [],
+        // Search several sets together so an early orientation cannot freeze
+        // the layout into a row that prevents another row from fitting.
+        const sets = Math.min(
+          Math.floor(room / Math.max(1, setPartIds.length)),
+          Math.max(1, Math.floor(limit / Math.max(1, setPartIds.length))),
+          ...setPartIds.map(
+            (partId) => pool.filter((e) => e.partId === partId).length,
+          ),
         );
-        if (!batch.length || batch.length !== setPartIds.length || batch.length > room) return false;
-        const batchIds = new Set(batch.map((e) => e.id));
-        batch = pool.filter((e) => batchIds.has(e.id));
+        if (!setPartIds.length || sets < 1) return false;
+        const counts = new Map<string, number>();
+        batch = pool.filter((e) => {
+          const count = counts.get(e.partId) ?? 0;
+          counts.set(e.partId, count + 1);
+          return count < sets;
+        });
       }
       lastBatch = batch.map(signature);
       const fixed = sheet.placements.map((e) => asPart(e, true));
@@ -374,16 +389,54 @@ export function nestJobDetailed(
         order: pass === 1 ? cfg.order : "input",
         seed: cfg.seed + pass,
       };
-      const packed = packSheet(trial, rotate, slice);
+      let packed = packSheet(trial, rotate, slice);
       lastTimedOut = packed.timedOut;
       if (!lastTimedOut && !cfg.completeSets)
         for (const key of lastBatch) tried.add(key);
-      const newParts = packed.parts.filter(
+      let newParts = packed.parts.filter(
         (p) => !sheet.placements.some((e) => e.id === p.id),
       );
-      if (cfg.completeSets && newParts.length !== batch.length) {
-        if (!lastTimedOut) for (const key of lastBatch) tried.add(key);
-        return false;
+      if (cfg.completeSets) {
+        const completeCount = () =>
+          Math.min(
+            ...setPartIds.map(
+              (partId) =>
+                newParts.filter((p) => p.definitionId === partId).length,
+            ),
+          );
+        if (
+          !completeCount() &&
+          batch.length > setPartIds.length &&
+          clock.remaining() > 0
+        ) {
+          const oneSet = setPartIds.map((partId) =>
+            batch.find((p) => p.partId === partId)!,
+          );
+          packed = packSheet(
+            {
+              ...trial,
+              parts: [...fixed, ...oneSet.map((e) => instances.get(e.id)!)],
+            },
+            rotate,
+            Math.min(slice, clock.remaining()),
+          );
+          lastTimedOut = packed.timedOut;
+          newParts = packed.parts.filter(
+            (p) => !sheet.placements.some((e) => e.id === p.id),
+          );
+        }
+        const sets = completeCount();
+        if (!sets) {
+          if (!lastTimedOut) for (const key of lastBatch) tried.add(key);
+          return false;
+        }
+        // Discard surplus members before committing any layout/checkpoint.
+        const counts = new Map<string, number>();
+        newParts = newParts.filter((p) => {
+          const count = counts.get(p.definitionId!) ?? 0;
+          counts.set(p.definitionId!, count + 1);
+          return count < sets;
+        });
       }
       if (!newParts.length) return false;
       const placements: Placement[] = [
