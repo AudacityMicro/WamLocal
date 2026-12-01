@@ -41,6 +41,7 @@ if (process.argv.includes("--wam-cam-import")) {
       },
     });
     registerPartClipboard({ ipcMain, clipboard, win });
+    require("./nesting.cjs").registerNesting({ win, ipcMain, app });
     require("./import-assets.cjs").registerImportAssets({ ipcMain, win });
     const {
       readLibraryFile,

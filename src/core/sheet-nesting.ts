@@ -14,10 +14,11 @@ export function nestSheetDetailed(
   project: Project,
   rotate = project.nesting?.allowRotation ?? true,
   onProgress?: (progress: NestingProgress, checkpoint?: Project) => void,
+  seed = newSearchSeed(),
 ) {
   project = {
     ...project,
-    nesting: { ...searchSettings(project.nesting), seed: newSearchSeed() },
+    nesting: { ...searchSettings(project.nesting), seed },
   };
   const cfg = searchSettings(project.nesting),
     budget = searchBudget(project, rotate),

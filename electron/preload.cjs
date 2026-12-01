@@ -1,4 +1,8 @@
 const { contextBridge, ipcRenderer, webUtils } = require("electron");
+contextBridge.exposeInMainWorld("nestingEngines", Object.freeze({
+  run: (id, name, problem, deadline) => ipcRenderer.invoke("wam:nest-engine",id,name,problem,deadline),
+  stop: id => ipcRenderer.send("wam:nest-stop",id),
+}));
 contextBridge.exposeInMainWorld(
   "importAssets",
   Object.freeze({

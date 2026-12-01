@@ -107,7 +107,7 @@ export function NestingSettings({
             ["thorough", "Thorough"],
           ])}
           {select("Packing method", "method", [
-            ["auto", "Automatic (bounds + SVGnest)"],
+            ["auto", "Automatic · compete for best layout"],
             ["outline", "SVGnest outlines"],
             ["bounds", "Bounding boxes (fast)"],
           ])}

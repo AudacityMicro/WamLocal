@@ -14,7 +14,13 @@ jobs:
         with:
           node-version: "24"
           cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: x64
       - run: npm ci
       - run: npm test -- --maxWorkers=2
       - run: npm run build
       - run: npm run verify:mcp
+      - run: npm run prepare:nesting
+      - run: npm run verify:nesting

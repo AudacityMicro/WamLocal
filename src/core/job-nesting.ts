@@ -45,6 +45,7 @@ export type JobNestingReport = {
 type Options = {
   onProgress?: (progress: NestingProgress, checkpoint?: Job) => void;
   now?: () => number;
+  seed?: number;
 };
 type Placement = Sheet["placements"][number];
 
@@ -56,7 +57,7 @@ export function nestJobDetailed(
 ): JobNestingReport {
   job = {
     ...job,
-    nesting: { ...searchSettings(job.nesting), seed: newSearchSeed() },
+    nesting: { ...searchSettings(job.nesting), seed: options.seed ?? newSearchSeed() },
   };
   const cfg = searchSettings(job.nesting);
   if (job.parts.reduce((n, p) => n + p.quantity, 0) > 20000)

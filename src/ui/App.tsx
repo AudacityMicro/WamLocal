@@ -32,6 +32,7 @@ import {
   assertSheetSpacing,
 } from "../core/sheet-placement";
 import { NestingSettings } from "./NestingSettings";
+import { NestingResults, type NestingComparison } from "./NestingResults";
 import type { NestingProgress } from "../core/job-nesting";
 import { MachineSettingsEditor } from "./MachineSettingsEditor";
 import {
@@ -359,6 +360,7 @@ export default function App() {
   const [nestingProgress, setNestingProgress] =
     useState<NestingProgress | null>(null);
   const [nestingTick, setNestingTick] = useState(0);
+  const [engineReport, setEngineReport] = useState<NestingComparison | null>(null);
   const nestingStarted = useRef(0);
   const nestCheckpoint = useRef<{
     snapshot: Job;
@@ -797,6 +799,7 @@ export default function App() {
   }
   function activateJob(loaded: Job, path: string | null) {
     startupDefaultsApplied.current = true;
+    setEngineReport(null);
     nestingWorker.current?.terminate();
     nestingWorker.current = null;
     setNestingBusy(false);
@@ -1288,11 +1291,18 @@ export default function App() {
     nestingStarted.current = Date.now();
     setNestingTick(0);
     setNestingProgress(null);
+    setEngineReport(null);
     nestCheckpoint.current = null;
     setNestingBusy(true);
     const worker = new Worker(new URL("./nesting.worker.ts", import.meta.url), {
       type: "module",
     });
+    const searchId = crypto.randomUUID();
+    const terminate = worker.terminate.bind(worker);
+    worker.terminate = () => {
+      window.nestingEngines?.stop(searchId);
+      terminate();
+    };
     nestingWorker.current = worker;
     const finish = () => {
       worker.terminate();
@@ -1301,6 +1311,15 @@ export default function App() {
       nestCheckpoint.current = null;
     };
     worker.onmessage = (e) => {
+      if (e.data.type === "engine" && window.nestingEngines) {
+        const {name, problem, deadline} = e.data;
+        void window.nestingEngines.run(searchId,name,problem,deadline)
+          .catch((e: Error) => ({ error:e.message }))
+          .then(result => {
+            if(nestingWorker.current === worker) worker.postMessage({type:"engine-result",name,result});
+          });
+        return;
+      }
       if (e.data.type === "progress") {
         setNestingProgress(e.data.progress);
         if (e.data.checkpoint)
@@ -1337,10 +1356,18 @@ export default function App() {
             (n: number, p: { quantity: number }) => n + p.quantity,
             0,
           ) ?? 0;
+      if (report?.trials?.length)
+        setEngineReport({
+          scope: all ? "job" : snapshot.sheets.find(s => s.id === viewAtStart.id)?.name ?? "sheet",
+          winner: report.winner,
+          trials: report.trials,
+          objective: snapshot.nesting?.objective ?? "compact",
+        });
       notify(
-        remaining
+        (remaining
           ? `Kept ${report.placed} of ${report.total} copies; ${remaining} remain unplaced (${report.timedOut ? "time limit reached" : report.reason === "sheet-limit" ? "sheet limit reached" : "no better placement found"}).`
-          : `Nesting complete: ${report?.placed ?? project.parts.length} copies placed`,
+          : `Nesting complete: ${report?.placed ?? project.parts.length} copies placed`) +
+          (report?.trials?.some((t: { name:string; status:string }) => t.name !== "Built-in" && t.status === "valid") ? ` · Best layout: ${report.winner}` : ""),
       );
     };
     worker.onerror = () => {
@@ -1349,6 +1376,7 @@ export default function App() {
     };
     worker.postMessage({
       kind: all ? "job" : "sheet",
+      native: !!window.nestingEngines,
       value: all ? job : { ...targetProject, nesting: job.nesting },
       rotate,
     });
@@ -2837,11 +2865,10 @@ export default function App() {
                   />
                 )}
                 nestingPanel={
-                  <NestingSettings
-                    job={job}
-                    onChange={editJob}
-                    disabled={nestingBusy}
-                  />
+                  <>
+                    <NestingSettings job={job} onChange={editJob} disabled={nestingBusy} />
+                    {engineReport && <NestingResults result={engineReport} />}
+                  </>
                 }
                 nestingBusy={nestingBusy || postingBusy}
                 job={job}

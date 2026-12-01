@@ -19,7 +19,8 @@ import {
   materialLibrarySchema,
   type Job,
 } from "../core/job";
-import { nestJobDetailed, jobIssues } from "../core/job-ops";
+import { jobIssues } from "../core/job-ops";
+import { nodeCompetition } from "./compete";
 import { readLibraryFile, writeLibraryFile } from "../desktop/material-library";
 import {
   projectSchema,
@@ -406,11 +407,11 @@ server.tool(
   async ({ file, rotate, settings }) =>
     serial(async () => {
       const original = await readSavedJob(file);
-      const { job, ...nestingResult } = nestJobDetailed(
+      const {value, report:nestingResult} = await nodeCompetition(
         settings ? { ...original, nesting: settings } : original,
         rotate,
       );
-      const saved = await saveJob(file, job);
+      const saved = await saveJob(file, jobSchema.parse(value));
       return response({ ...saved, nestingResult });
     }),
 );
