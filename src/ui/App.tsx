@@ -27,6 +27,9 @@ import {
   updateSheetPlacement,
   removeSheetPlacement,
   duplicateSheetPlacement,
+  updateSheetPlacements,
+  addSheetPart,
+  assertSheetSpacing,
 } from "../core/sheet-placement";
 import { NestingSettings } from "./NestingSettings";
 import type { NestingProgress } from "../core/job-nesting";
@@ -646,6 +649,15 @@ export default function App() {
       notify((e as Error).message);
     }
   }
+  function manualSheetEdit(change: () => Job) {
+    try {
+      editJob(change());
+      return true;
+    } catch (e) {
+      notify((e as Error).message);
+      return false;
+    }
+  }
   function fitPart(part?: Part) {
     const b = part?.contours.length
       ? partBounds(part)
@@ -736,9 +748,17 @@ export default function App() {
   function edit(p: Project) {
     try {
       const valid = projectSchema.parse(p);
-      editJob(editView(job, activeView, valid));
+      const next = editView(job, activeView, valid);
+      if (
+        activeView.kind === "sheet" &&
+        valid.parts.length >= project.parts.length
+      )
+        assertSheetSpacing(next, activeView.id);
+      editJob(next);
+      return true;
     } catch (e) {
       notify(`Invalid change: ${e instanceof Error ? e.message : String(e)}`);
+      return false;
     }
   }
   function updatePart(change: Partial<Part>) {
@@ -1154,7 +1174,7 @@ export default function App() {
       x: p.x + 8,
       y: p.y + 8,
     }));
-    edit({ ...project, parts: [...project.parts, ...copies] });
+    if (!edit({ ...project, parts: [...project.parts, ...copies] })) return;
     setSelected(activeView.kind === "part" ? activeView.id : copies[0].id);
     if (activeView.kind === "sheet")
       setSheetSelection({
@@ -1168,7 +1188,7 @@ export default function App() {
       const sequence =
         lastPaste.current.text === text ? lastPaste.current.sequence + 1 : 1;
       const result = pastePartClipboard(project, text, sequence);
-      edit(result.project);
+      if (!edit(result.project)) return;
       lastPaste.current = { text, sequence };
       setSelected(activeView.kind === "part" ? activeView.id : result.ids[0]);
       if (activeView.kind === "sheet")
@@ -2705,21 +2725,67 @@ export default function App() {
                       setSelected(ids.at(-1) ?? null);
                     }}
                     onTransformMany={(sheetId, changes) =>
+                      manualSheetEdit(() =>
+                        updateSheetPlacements(job, sheetId, changes),
+                      )
+                    }
+                    onAdd={(sheetId, partId) => {
+                      try {
+                        const result = addSheetPart(job, sheetId, partId);
+                        editJob(result.job);
+                        setView({ kind: "sheet", id: sheetId });
+                        setSheetSelection({
+                          sheetId,
+                          ids: [result.placementId],
+                        });
+                        setSelected(result.placementId);
+                        setControlsId(null);
+                      } catch (e) {
+                        notify((e as Error).message);
+                      }
+                    }}
+                    onEnforceSpacing={(sheetId, enforce) =>
+                      manualSheetEdit(() => {
+                        const next = {
+                          ...job,
+                          sheets: job.sheets.map((s) =>
+                            s.id === sheetId
+                              ? { ...s, enforceSpacing: enforce }
+                              : s,
+                          ),
+                        };
+                        if (enforce) assertSheetSpacing(next, sheetId);
+                        return next;
+                      })
+                    }
+                    onSnapAlignment={(sheetId, enabled) =>
+                      editJob({
+                        ...job,
+                        sheets: job.sheets.map((s) =>
+                          s.id === sheetId
+                            ? { ...s, snapAlignment: enabled }
+                            : s,
+                        ),
+                      })
+                    }
+                    onDeleteMany={(sheetId, ids) => {
                       editJob({
                         ...job,
                         sheets: job.sheets.map((s) =>
                           s.id === sheetId
                             ? {
                                 ...s,
-                                placements: s.placements.map((p) => ({
-                                  ...p,
-                                  ...changes.find((c) => c.id === p.id)?.change,
-                                })),
+                                placements: s.placements.filter(
+                                  (p) => !ids.includes(p.id),
+                                ),
                               }
                             : s,
                         ),
-                      })
-                    }
+                      });
+                      setSheetSelection({ sheetId, ids: [] });
+                      setSelected(null);
+                      setControlsId(null);
+                    }}
                     controlsId={controlsId}
                     showLabels={showFileLabels}
                     showPaths={!!sheetToolpaths[sheet.id]}
@@ -2738,20 +2804,28 @@ export default function App() {
                     }}
                     onControls={setControlsId}
                     onTransform={(sheetId, partId, change) =>
-                      editJob(
+                      manualSheetEdit(() =>
                         updateSheetPlacement(job, sheetId, partId, change),
                       )
                     }
                     onDuplicate={(sheetId, partId) => {
-                      const result = duplicateSheetPlacement(
-                        job,
-                        sheetId,
-                        partId,
-                      );
-                      editJob(result.job);
-                      setView({ kind: "sheet", id: sheetId });
-                      setSelected(result.placementId);
-                      setControlsId(result.placementId);
+                      try {
+                        const result = duplicateSheetPlacement(
+                          job,
+                          sheetId,
+                          partId,
+                        );
+                        editJob(result.job);
+                        setView({ kind: "sheet", id: sheetId });
+                        setSelected(result.placementId);
+                        setControlsId(result.placementId);
+                        setSheetSelection({
+                          sheetId,
+                          ids: [result.placementId],
+                        });
+                      } catch (e) {
+                        notify((e as Error).message);
+                      }
                     }}
                     onDelete={(sheetId, partId) => {
                       editJob(removeSheetPlacement(job, sheetId, partId));

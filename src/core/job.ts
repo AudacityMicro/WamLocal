@@ -66,6 +66,8 @@ export const placementSchema = z.object({
 });
 export const sheetSchema = z.object({
   id: z.string().min(1),
+  enforceSpacing: z.boolean().optional(),
+  snapAlignment: z.boolean().optional(),
   name: z.string().min(1),
   materialId: z.string().min(1),
   stock: projectSchema.shape.stock,
