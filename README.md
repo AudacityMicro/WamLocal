@@ -36,6 +36,7 @@ New and Open create separate job tabs. **Ctrl+Tab / Ctrl+Shift+Tab** switch tabs
 - STEP planar-face extraction with automatic face ranking, holes and an alternative-face selector. Each import selects one face, including when a model contains multiple bodies.
 - Basic vector drawing and node editing; part copy/paste, rotation and duplication; part thumbnails.
 - SVGnest-based nesting with rotation, spacing, margins, locks, grain constraints, optional nesting inside holes and adaptive search budgets.
+- **Nest complete sets only** keeps equal copies of every included part on each sheet. Quantity-zero parts are excluded; surplus copies from unequal quantities remain unplaced. Locked or preserved placements must already form complete sets.
 - Shared material/preset and machine databases, editable from the app. **Save presets** provides explicit saving; automatic saving remains enabled.
 - Per-contour kerf compensation, stock to leave, draggable tabs and lead-ins, lead overlap, and tangent-lead clearance around retaining bridges.
 - Inches/mm display toggle. Numeric fields accept calculations and compatible units: `1/8 in`, `(2+3)/2`, `2in * 3in`, or `1 in/s`. Enter or leaving the field calculates; Escape cancels.
