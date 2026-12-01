@@ -22,6 +22,17 @@ export function nestSheetDetailed(
   const cfg = searchSettings(project.nesting),
     budget = searchBudget(project, rotate),
     clock = createSearchClock(budget);
+  const setPartIds = [...new Set(project.parts.map((p) => p.definitionId ?? p.id))];
+  const balanced = (parts: Project["parts"]) => {
+    const counts = new Map<string, number>();
+    for (const p of parts) {
+      const key = p.definitionId ?? p.id;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return new Set(setPartIds.map((key) => counts.get(key) ?? 0)).size <= 1;
+  };
+  if (cfg.completeSets && !balanced(project.parts))
+    throw Error("This sheet does not contain complete sets. Use Nest job to balance copies across sheets.");
   let best: Project = { ...project, parts: [] },
     bestScore = Infinity,
     improvement = 0,
@@ -64,6 +75,7 @@ export function nestSheetDetailed(
       Math.min(clock.remaining(), Math.max(1000, budget.initialMs / passes)),
     );
     const score = layoutScore(packed.parts, cfg.objective);
+    if (cfg.completeSets && !balanced(packed.parts)) continue;
     if (
       packed.parts.length > best.parts.length ||
       (packed.parts.length === best.parts.length && score < bestScore)

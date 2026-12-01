@@ -397,7 +397,7 @@ server.tool(
 );
 server.tool(
   "nest_job",
-  "Nest requested quantities in material-compatible batches with adaptive or fixed time limits. Saves the best validated layout, including partial results, and returns nestingResult with unplaced quantities and the stop reason. Locked placements remain fixed.",
+  "Nest requested quantities in material-compatible batches with adaptive or fixed time limits. Set settings.completeSets=true to keep equal copies of every quantity-positive part on each sheet; surplus quantities remain unplaced. Locked/preserved placements must already form complete sets. Saves the best validated layout, including partial results, and returns nestingResult with unplaced quantities and the stop reason. Locked placements remain fixed.",
   {
     file: fileSchema,
     rotate: z.boolean().optional(),

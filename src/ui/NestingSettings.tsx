@@ -176,6 +176,22 @@ export function NestingSettings({
               <label className="check">
                 <input
                   type="checkbox"
+                  data-default-key="completeSets"
+                  checked={cfg.completeSets}
+                  onChange={(e) => update({ completeSets: e.target.checked })}
+                />
+                Nest complete sets only
+              </label>
+              {cfg.completeSets && (
+                <p className="micro">
+                  Each sheet gets equal copies of every part with quantity above
+                  zero. Extra copies from unequal quantities remain unplaced.
+                  Locked or preserved placements must already form complete sets.
+                </p>
+              )}
+              <label className="check">
+                <input
+                  type="checkbox"
                   data-default-key="allowNewSheets"
                   checked={cfg.allowNewSheets}
                   onChange={(e) => update({ allowNewSheets: e.target.checked })}

@@ -94,6 +94,19 @@ export function nestJobDetailed(
       s.placements.filter((p) => p.locked || cfg.preservePlaced),
     ]),
   );
+  const setPartIds = job.parts.filter((p) => p.quantity > 0).map((p) => p.id);
+  const balanced = (placements: Placement[]) => {
+    const counts = new Map<string, number>();
+    for (const p of placements) counts.set(p.partId, (counts.get(p.partId) ?? 0) + 1);
+    return new Set(setPartIds.map((partId) => counts.get(partId) ?? 0)).size <= 1;
+  };
+  if (cfg.completeSets) {
+    for (const sheet of job.sheets)
+      if (!balanced(retained.get(sheet.id)!))
+        throw Error(
+          `${sheet.name}: locked or preserved placements must contain equal copies of every included part for complete-set nesting. Unlock placements or turn off Keep current placements.`,
+        );
+  }
   const originalPlacements = new Map(
     job.sheets.flatMap((s) => s.placements.map((p) => [p.id, p] as const)),
   );
@@ -184,6 +197,8 @@ export function nestJobDetailed(
       );
   }
   const consider = (candidate: Job) => {
+    if (cfg.completeSets && candidate.sheets.some((s) => !balanced(s.placements)))
+      return false;
     const count = candidate.sheets.reduce((n, s) => n + s.placements.length, 0),
       used = candidate.sheets.filter((s) => s.placements.length),
       score = used.reduce(
@@ -327,7 +342,17 @@ export function nestJobDetailed(
         .reverse()
         .filter((e) => !selected.has(e.id))
         .slice(0, Math.max(0, limit - head.length));
-      const batch = [...head, ...tail];
+      let batch = [...head, ...tail];
+      if (cfg.completeSets) {
+        // Add one entire set atomically. A failed or timed-out attempt cannot
+        // commit the smaller members of an incomplete set to this sheet.
+        batch = setPartIds.flatMap((partId) =>
+          pool.find((e) => e.partId === partId) ?? [],
+        );
+        if (!batch.length || batch.length !== setPartIds.length || batch.length > room) return false;
+        const batchIds = new Set(batch.map((e) => e.id));
+        batch = pool.filter((e) => batchIds.has(e.id));
+      }
       lastBatch = batch.map(signature);
       const fixed = sheet.placements.map((e) => asPart(e, true));
       const slice = Math.min(
@@ -351,10 +376,15 @@ export function nestJobDetailed(
       };
       const packed = packSheet(trial, rotate, slice);
       lastTimedOut = packed.timedOut;
-      if (!lastTimedOut) for (const key of lastBatch) tried.add(key);
+      if (!lastTimedOut && !cfg.completeSets)
+        for (const key of lastBatch) tried.add(key);
       const newParts = packed.parts.filter(
         (p) => !sheet.placements.some((e) => e.id === p.id),
       );
+      if (cfg.completeSets && newParts.length !== batch.length) {
+        if (!lastTimedOut) for (const key of lastBatch) tried.add(key);
+        return false;
+      }
       if (!newParts.length) return false;
       const placements: Placement[] = [
         ...sheet.placements,

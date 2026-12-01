@@ -42,6 +42,7 @@ export function searchSettings(nesting?: Project["nesting"]) {
     allowNewSheets: true,
     maxSheets: 500,
     preservePlaced: false,
+    completeSets: false,
     insideHoles: false,
     optimize: false,
     ...nesting,

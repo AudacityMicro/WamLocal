@@ -125,6 +125,7 @@ export const nestingSchema = z.object({
   allowNewSheets: z.boolean().optional(),
   maxSheets: z.number().int().min(1).max(500).optional(),
   preservePlaced: z.boolean().optional(),
+  completeSets: z.boolean().optional(),
   insideHoles: z.boolean().default(false),
   optimize: z.boolean().default(false),
 });
