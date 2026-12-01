@@ -1446,6 +1446,15 @@ section h3 {
 .sheet-placement-controls > .check input {
   margin: 0;
 }
+.sheet-manual-controls > label:first-child {
+  min-width: 160px;
+  max-width: 300px;
+}
+.sheet-manual-controls select {
+  display: block;
+  width: 100%;
+  margin-top: 5px;
+}
 .sheet-preview-checks {
   padding: 10px 12px;
   font-size: 11px;

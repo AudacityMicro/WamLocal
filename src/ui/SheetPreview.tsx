@@ -1,4 +1,4 @@
-import {NumericInput} from "./NumericInput";
+import { NumericInput } from "./NumericInput";
 import { boxSelectParts } from "../core/box-selection";
 import { GcodeSimulator } from "./GcodeSimulator";
 import {
@@ -18,8 +18,16 @@ import {
   Trash2,
   Pencil,
   Magnet,
+  Plus,
 } from "lucide-react";
-import { sheetProject, BED, type Job, type Sheet } from "../core/job";
+import {
+  sheetProject,
+  BED,
+  materialsCompatible,
+  placedCount,
+  type Job,
+  type Sheet,
+} from "../core/job";
 import { transformed, partBounds } from "../core/geometry";
 import { planForPosting as plan } from "../core/postprocessor";
 import type { Part, Point } from "../core/model";
@@ -28,6 +36,7 @@ import { partCenter, rotatePartFromPointer } from "../core/part-transform";
 import { workOriginPoint } from "../core/work-origin";
 import { LengthInput, useDisplayUnits } from "./display-units";
 import { PartControls } from "./PartControls";
+import { snapPartAlignment } from "../core/alignment-snap";
 export function SheetPreview({
   job,
   sheet,
@@ -42,6 +51,10 @@ export function SheetPreview({
   onTransform,
   onDuplicate,
   onDelete,
+  onDeleteMany,
+  onAdd,
+  onEnforceSpacing,
+  onSnapAlignment,
   onEdit,
   onNest,
   onPost,
@@ -67,6 +80,10 @@ export function SheetPreview({
   onTransform: (sheetId: string, id: string, change: PlacementChange) => void;
   onDuplicate: (sheetId: string, id: string) => void;
   onDelete: (sheetId: string, id: string) => void;
+  onDeleteMany: (sheetId: string, ids: string[]) => void;
+  onAdd: (sheetId: string, partId: string) => void;
+  onEnforceSpacing: (sheetId: string, enforce: boolean) => void;
+  onSnapAlignment: (sheetId: string, enabled: boolean) => void;
   onEdit: (id: string) => void;
   onNest: (id: string) => void;
   onPost: (id?: string) => void;
@@ -76,6 +93,19 @@ export function SheetPreview({
     svg = useRef<SVGSVGElement>(null),
     patternId = useId().replace(/:/g, "");
   const [simulating, setSimulating] = useState(false);
+  const [addPartId, setAddPartId] = useState("");
+  const [alignmentGuides, setAlignmentGuides] = useState<Partial<Point>>({});
+  const availableParts = job.parts.filter(
+    (p) =>
+      p.contours.length &&
+      materialsCompatible(
+        job.materials.find((m) => m.id === p.materialId),
+        job.materials.find((m) => m.id === sheet.materialId),
+      ),
+  );
+  const chosenPartId = availableParts.some((p) => p.id === addPartId)
+    ? addPartId
+    : (availableParts[0]?.id ?? "");
   const [snap, setSnap] = useState(true),
     [zoom, setZoom] = useState(1),
     [fit, setFit] = useState<"stock" | "bed">("stock"),
@@ -124,7 +154,7 @@ export function SheetPreview({
   );
   const selected = parts.find((p) => p.id === selectedId),
     origin = sheet.wcs,
-    workOrigin = workOriginPoint(sheet,project.parts),
+    workOrigin = workOriginPoint(sheet, project.parts),
     machine = job.machineSettings ?? BED;
   const base =
     fit === "bed"
@@ -178,6 +208,7 @@ export function SheetPreview({
     part?: Part,
   ) => {
     e.preventDefault();
+    if (disabled && (kind === "move" || kind === "rotate")) return;
     e.stopPropagation();
     drag.current = {
       kind,
@@ -222,6 +253,7 @@ export function SheetPreview({
       );
     } else if (change) onTransform(sheet.id, change.id, change.change);
     setBox(null);
+    setAlignmentGuides({});
     boxRef.current = null;
     drag.current = null;
     draftRef.current = null;
@@ -244,6 +276,65 @@ export function SheetPreview({
           onClose={() => setSimulating(false)}
         />
       )}
+      <div className="sheet-placement-controls sheet-manual-controls">
+        <label>
+          Add part
+          <select
+            aria-label={`Part to add ${sheet.name}`}
+            value={chosenPartId}
+            disabled={disabled || !availableParts.length}
+            onChange={(e) => setAddPartId(e.target.value)}
+          >
+            {!availableParts.length && (
+              <option value="">No compatible parts</option>
+            )}
+            {availableParts.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name} · {Math.max(0, p.quantity - placedCount(job, p.id))}{" "}
+                unplaced
+              </option>
+            ))}
+          </select>
+        </label>
+        <button
+          title="Place an unplaced copy; increase quantity if all copies are already placed"
+          aria-label={`Add part to ${sheet.name}`}
+          disabled={disabled || !chosenPartId}
+          onClick={() => onAdd(sheet.id, chosenPartId)}
+        >
+          <Plus size={15} /> Add part
+        </button>
+        <button
+          aria-label={`Remove selected parts ${sheet.name}`}
+          disabled={disabled || !selectedIds.length}
+          onClick={() => onDeleteMany(sheet.id, selectedIds)}
+        >
+          <Trash2 size={15} /> Remove selected
+        </button>
+        <label className="check">
+          <input
+            type="checkbox"
+            aria-label={`Enforce nesting spacing ${sheet.name}`}
+            checked={sheet.enforceSpacing !== false}
+            disabled={disabled}
+            onChange={(e) => onEnforceSpacing(sheet.id, e.target.checked)}
+          />
+          Enforce nesting spacing
+        </label>
+        <label
+          className="check"
+          title="Align edges and centers while dragging. Hold Shift to bypass snapping."
+        >
+          <input
+            type="checkbox"
+            aria-label={`Snap to parts ${sheet.name}`}
+            checked={sheet.snapAlignment !== false}
+            disabled={disabled}
+            onChange={(e) => onSnapAlignment(sheet.id, e.target.checked)}
+          />
+          Snap to parts
+        </label>
+      </div>
       <div className="sheet-preview-toolbar">
         <button
           onClick={() => onPost(sheet.id)}
@@ -326,7 +417,18 @@ export function SheetPreview({
           aria-label={`${sheet.name} layout preview`}
           tabIndex={0}
           onKeyDown={(e) => {
-            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
+            if (
+              (e.key === "Delete" || e.key === "Backspace") &&
+              !disabled &&
+              selectedIds.length
+            ) {
+              e.preventDefault();
+              e.stopPropagation();
+              onDeleteMany(sheet.id, selectedIds);
+            } else if (
+              (e.ctrlKey || e.metaKey) &&
+              e.key.toLowerCase() === "a"
+            ) {
               e.preventDefault();
               e.stopPropagation();
               onSelectMany(
@@ -384,12 +486,28 @@ export function SheetPreview({
                 x: round(d.part.x + at.x - d.start.x),
                 y: round(d.part.y + at.y - d.start.y),
               };
+              if (sheet.snapAlignment !== false && !e.shiftKey) {
+                const members = d.members ?? [d.part];
+                const ids = new Set(members.map((p) => p.id));
+                const snapped = snapPartAlignment(
+                  members,
+                  project.parts.filter((p) => !ids.has(p.id)),
+                  { x: change.x! - d.part.x, y: change.y! - d.part.y },
+                  Math.min(20, 6 / pixelsPerMm),
+                );
+                change = {
+                  x: d.part.x + snapped.delta.x,
+                  y: d.part.y + snapped.delta.y,
+                };
+                setAlignmentGuides(snapped.guides);
+              } else setAlignmentGuides({});
             }
             draftRef.current = { id: d.part.id, change };
             setDraft(draftRef.current);
           }}
           onPointerUp={end}
           onPointerCancel={() => {
+            setAlignmentGuides({});
             setBox(null);
             boxRef.current = null;
             drag.current = null;
@@ -477,6 +595,32 @@ export function SheetPreview({
             pointerEvents="none"
           />
           <g transform={`translate(${origin.x} ${origin.y})`}>
+            {alignmentGuides.x !== undefined && (
+              <line
+                data-alignment-guide="x"
+                x1={alignmentGuides.x}
+                x2={alignmentGuides.x}
+                y1={0}
+                y2={sheet.stock.height}
+                stroke="#77cde5"
+                strokeWidth={1 / pixelsPerMm}
+                strokeDasharray={`${4 / pixelsPerMm} ${3 / pixelsPerMm}`}
+                pointerEvents="none"
+              />
+            )}
+            {alignmentGuides.y !== undefined && (
+              <line
+                data-alignment-guide="y"
+                y1={alignmentGuides.y}
+                y2={alignmentGuides.y}
+                x1={0}
+                x2={sheet.stock.width}
+                stroke="#77cde5"
+                strokeWidth={1 / pixelsPerMm}
+                strokeDasharray={`${4 / pixelsPerMm} ${3 / pixelsPerMm}`}
+                pointerEvents="none"
+              />
+            )}
             {(sheet.stock.exclusions ?? []).map((p, i) => (
               <polygon
                 key={i}
@@ -660,7 +804,8 @@ export function SheetPreview({
           <label>
             Rotation
             <NumericInput
-              aria-label={`${sheet.name} selected part rotation`} unit="deg"
+              aria-label={`${sheet.name} selected part rotation`}
+              unit="deg"
 
               value={Number(selected.rotation.toFixed(3))}
               onChange={(e) => {

@@ -8,6 +8,10 @@ import { makePart, rectangle } from "../core/model";
 
 let host: HTMLDivElement, root: Root;
 const transform = vi.fn();
+const addPart = vi.fn(),
+  deleteMany = vi.fn(),
+  enforceSpacing = vi.fn(),
+  snapAlignment = vi.fn();
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal(
@@ -38,6 +42,8 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
   transform.mockClear();
+  for (const callback of [addPart, deleteMany, enforceSpacing, snapAlignment])
+    callback.mockClear();
 });
 afterEach(async () => {
   await act(() => root.unmount());
@@ -78,6 +84,10 @@ async function fixture() {
         onShowPaths={vi.fn()}
         onDuplicate={vi.fn()}
         onDelete={vi.fn()}
+        onDeleteMany={deleteMany}
+        onAdd={addPart}
+        onEnforceSpacing={enforceSpacing}
+        onSnapAlignment={snapAlignment}
         onEdit={vi.fn()}
         onNest={vi.fn()}
         onPost={vi.fn()}
@@ -112,6 +122,69 @@ const selected = () =>
     (e) => e.parentElement!.getAttribute("data-placement-id"),
   );
 describe("sheet selection gestures", () => {
+  it("exposes manual addition, deletion and independent spacing/alignment controls", async () => {
+    const svg = await fixture();
+    const spacing = host.querySelector<HTMLInputElement>(
+      '[aria-label^="Enforce nesting spacing"]',
+    )!;
+    const alignment = host.querySelector<HTMLInputElement>(
+      '[aria-label^="Snap to parts"]',
+    )!;
+    expect(spacing.checked).toBe(true);
+    expect(alignment.checked).toBe(true);
+    await act(() => spacing.click());
+    await act(() => alignment.click());
+    expect(enforceSpacing.mock.calls[0][1]).toBe(false);
+    expect(snapAlignment.mock.calls[0][1]).toBe(false);
+    await act(() =>
+      host
+        .querySelector<HTMLButtonElement>('[aria-label^="Add part to"]')!
+        .click(),
+    );
+    expect(addPart).toHaveBeenCalledTimes(1);
+    expect(
+      host.querySelector<HTMLButtonElement>(
+        '[aria-label^="Remove selected parts"]',
+      )!.disabled,
+    ).toBe(true);
+    await act(() =>
+      svg.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "a",
+          ctrlKey: true,
+          bubbles: true,
+        }),
+      ),
+    );
+    await act(() =>
+      host
+        .querySelector<HTMLButtonElement>(
+          '[aria-label^="Remove selected parts"]',
+        )!
+        .click(),
+    );
+    expect(deleteMany.mock.calls[0][1]).toEqual(["p0", "p1", "p2"]);
+    await act(() =>
+      svg.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Delete", bubbles: true }),
+      ),
+    );
+    expect(deleteMany.mock.calls[1][1]).toEqual(["p0", "p1", "p2"]);
+  });
+  it("shows and clears alignment guides when dragging near another part", async () => {
+    const svg = await fixture();
+    await pointer(
+      host.querySelector('[data-placement-id="p0"]')!,
+      "pointerdown",
+      15,
+      15,
+    );
+    await pointer(svg, "pointermove", 44, 15);
+    expect(host.querySelector('[data-alignment-guide="x"]')).not.toBeNull();
+    await pointer(svg, "pointerup", 44, 15);
+    expect(host.querySelector("[data-alignment-guide]")).toBeNull();
+    expect(transform.mock.calls[0][1][0].change.x).toBe(40);
+  });
   it("toggles Ctrl-click and selects every part with Ctrl+A", async () => {
     const svg = await fixture(),
       parts = host.querySelectorAll("[data-placement-id]");
