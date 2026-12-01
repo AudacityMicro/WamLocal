@@ -892,7 +892,7 @@ export default function App() {
         if (!result) return false;
         path = result.path;
       } else {
-        path = jobFilename(doc.job.name);
+        path = jobFilename(doc.job.name, true);
         download(path, JSON.stringify(doc.job, null, 2));
       }
       const saved = {
@@ -975,7 +975,7 @@ export default function App() {
           if (!result) return false;
           setFilePath(result.path);
         } else {
-          const name = jobFilename(snapshot.name);
+          const name = jobFilename(snapshot.name, true);
           download(name, JSON.stringify(snapshot, null, 2));
           setFilePath(name);
         }

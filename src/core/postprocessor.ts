@@ -14,7 +14,7 @@ import { scheduleCornerFeeds } from "./corner-feed";
 import { closestOnPath, movePathStart, pointInPaths } from "./path-math";
 import { jobSchema, sheetProject, BED, type Job } from "./job";
 import { workOriginPoint } from "./work-origin";
-import { cutFilename } from "./cut-filename";
+import { sheetCutFilenames } from "./cut-filename";
 import { overlapProfile } from "./lead-overlap";
 import { reserveTabLeads, tabLeadsClear, type TabMove } from "./tab-leads";
 
@@ -504,6 +504,7 @@ const clock = (seconds: number) => {
 /** Generate all requested files before offering a destination or writing anything. */
 export function postJob(value: Job, sheetId?: string): PostedFile[] {
   const job = jobSchema.parse(value);
+  const filenames = sheetCutFilenames(job.name, job.sheets);
   const selected = sheetId
     ? job.sheets.filter((s) => s.id === sheetId)
     : job.sheets.filter((s) => s.placements.length);
@@ -647,7 +648,7 @@ export function postJob(value: Job, sheetId?: string): PostedFile[] {
     files.push({
       sheetId: sheet.id,
       sheetName: sheet.name,
-      filename: cutFilename(job.name, index, job.sheets.length),
+      filename: filenames[index - 1],
       content: lines.join("\r\n"),
       operations: prepared.operations.length,
       pierceOnlyOperations: prepared.operations.filter((op) => op.pierceOnly)

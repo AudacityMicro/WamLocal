@@ -26,6 +26,8 @@ If you have been running a development, portable or unpacked copy, save your job
 5. Use **Simulate**, **Post sheet** or **Post all**. The posting report includes estimated time, abrasive usage and cost. Copy the generated `.gcode` files to the machine's SD card.
 6. Save the job with **File → Save** or **Ctrl+S**. A `.wam` file contains the parts and job settings; original import files are not needed to reopen it.
 
+Posted files use a sheet's assigned name. Default `Sheet N` names use the job name, with a sheet number for multi-sheet jobs. Automatic job-date prefixes are omitted from suggested job and cut filenames. Filenames are sanitized for Windows, and duplicate sheet filenames receive a numeric suffix.
+
 New and Open create separate job tabs. **Ctrl+Tab / Ctrl+Shift+Tab** switch tabs; **Ctrl+W** closes the current job with an unsaved-change prompt. Quantity **0** retains a part while excluding it from nesting and posting.
 
 ## Features
