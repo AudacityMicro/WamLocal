@@ -31,7 +31,10 @@ import {
 import { transformed, partBounds } from "../core/geometry";
 import { planForPosting as plan } from "../core/postprocessor";
 import type { Part, Point } from "../core/model";
-import type { PlacementChange } from "../core/sheet-placement";
+import {
+  isSheetLayoutLegal,
+  type PlacementChange,
+} from "../core/sheet-placement";
 import { partCenter, rotatePartFromPointer } from "../core/part-transform";
 import { workOriginPoint } from "../core/work-origin";
 import { LengthInput, useDisplayUnits } from "./display-units";
@@ -112,13 +115,15 @@ export function SheetPreview({
     [pan, setPan] = useState({ x: 0, y: 0 }),
     [size, setSize] = useState({ width: 600, height: 400 });
   const [draft, setDraft] = useState<{
-      id: string;
-      change: PlacementChange;
+      parts: Part[];
+      changes: { id: string; change: PlacementChange }[];
     } | null>(null),
     draftRef = useRef<typeof draft>(null);
   const drag = useRef<{
     kind: "move" | "rotate" | "pan" | "box";
     members?: Part[];
+    lastSample?: { change: PlacementChange; guides: Partial<Point> };
+    source: typeof project;
     initialSelection?: string[];
     part?: Part;
     start: Point;
@@ -133,25 +138,7 @@ export function SheetPreview({
     () => (showPaths ? plan(project) : null),
     [project, showPaths],
   );
-  const parts = useMemo(
-    () =>
-      project.parts.map((p) =>
-        draft?.id === p.id
-          ? { ...p, ...draft.change }
-          : draft &&
-              drag.current?.kind === "move" &&
-              drag.current.members?.some((m) => m.id === p.id)
-            ? {
-                ...p,
-                x:
-                  p.x + (draft.change.x ?? p.x) - (drag.current.part?.x ?? p.x),
-                y:
-                  p.y + (draft.change.y ?? p.y) - (drag.current.part?.y ?? p.y),
-              }
-            : p,
-      ),
-    [project, draft],
-  );
+  const parts = draft?.parts ?? project.parts;
   const selected = parts.find((p) => p.id === selectedId),
     origin = sheet.wcs,
     workOrigin = workOriginPoint(sheet, project.parts),
@@ -212,6 +199,7 @@ export function SheetPreview({
     e.stopPropagation();
     drag.current = {
       kind,
+      source: project,
       part,
       members:
         kind === "move"
@@ -241,17 +229,9 @@ export function SheetPreview({
       onSelectMany(sheet.id, [
         ...new Set([...(d.initialSelection ?? []), ...hits]),
       ]);
-    } else if (change && d?.kind === "move" && d.members?.length) {
-      const dx = (change.change.x ?? d.part!.x) - d.part!.x,
-        dy = (change.change.y ?? d.part!.y) - d.part!.y;
-      onTransformMany(
-        sheet.id,
-        d.members.map((p) => ({
-          id: p.id,
-          change: { x: p.x + dx, y: p.y + dy },
-        })),
-      );
-    } else if (change) onTransform(sheet.id, change.id, change.change);
+    } else if (change && d?.source === project) {
+      onTransformMany(sheet.id, change.changes);
+    }
     setBox(null);
     setAlignmentGuides({});
     boxRef.current = null;
@@ -467,9 +447,10 @@ export function SheetPreview({
               setBox(boxRef.current);
               return;
             }
-            if (!d.part) return;
+            if (!d.part || d.source !== project) return;
             const at = point(e);
             let change: PlacementChange;
+            let guides: Partial<Point> = {};
             if (d.kind === "rotate") {
               const p = rotatePartFromPointer(
                 d.part,
@@ -499,10 +480,46 @@ export function SheetPreview({
                   x: d.part.x + snapped.delta.x,
                   y: d.part.y + snapped.delta.y,
                 };
-                setAlignmentGuides(snapped.guides);
-              } else setAlignmentGuides({});
+                guides = snapped.guides;
+              }
             }
-            draftRef.current = { id: d.part.id, change };
+            if (
+              d.lastSample &&
+              d.lastSample.change.x === change.x &&
+              d.lastSample.change.y === change.y &&
+              d.lastSample.change.rotation === change.rotation &&
+              d.lastSample.guides.x === guides.x &&
+              d.lastSample.guides.y === guides.y
+            )
+              return;
+            d.lastSample = { change, guides };
+            const dx = change.x! - d.part.x,
+              dy = change.y! - d.part.y;
+            const changes =
+              d.kind === "move"
+                ? (d.members ?? [d.part]).map((p) => ({
+                    id: p.id,
+                    change: { x: p.x + dx, y: p.y + dy },
+                  }))
+                : [{ id: d.part.id, change }];
+            const byId = new Map(changes.map(({ id, change }) => [id, change]));
+            const proposed = project.parts.map((p) =>
+              byId.has(p.id) ? { ...p, ...byId.get(p.id) } : p,
+            );
+            if (
+              sheet.enforceSpacing !== false &&
+              !isSheetLayoutLegal({ ...project, parts: proposed })
+            )
+              return;
+            setAlignmentGuides(guides);
+            // Returning to the starting pose leaves the job and undo history alone.
+            draftRef.current =
+              dx ||
+              dy ||
+              (change.rotation !== undefined &&
+                change.rotation !== d.part.rotation)
+                ? { parts: proposed, changes }
+                : null;
             setDraft(draftRef.current);
           }}
           onPointerUp={end}
