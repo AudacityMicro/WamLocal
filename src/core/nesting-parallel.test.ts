@@ -51,7 +51,7 @@ describe("automatic CPU allocation", () => {
         used -= weight;
         return { error: "no layout", workers: weight };
       };
-      const [native, scanline, beam, layout] = nestingRunners(
+      const [native, scanline, beam, layout, skyline] = nestingRunners(
         cpus,
         (name, _p, _d, threads) => timed(name, threads!),
         (t) => timed(t.solver, 1),
@@ -67,6 +67,7 @@ describe("automatic CPU allocation", () => {
         native!("Sparrow", problem, d),
         scanline(problem, d),
         beam(problem, d),
+        skyline(problem, d),
         layout(job(), true, 11),
       ]);
       expect([...calls].sort()).toEqual([
@@ -76,6 +77,7 @@ describe("automatic CPU allocation", () => {
         "beam",
         "layout",
         "scanline",
+        "skyline",
       ]);
       expect(peak).toBeLessThanOrEqual(Math.max(1, cpus - (cpus >= 4 ? 1 : 0)));
       if (cpus >= 4) expect(peak).toBeGreaterThan(1);
@@ -109,6 +111,32 @@ describe("automatic CPU allocation", () => {
     ]);
     expect(sequence).toEqual([1, 2]);
     expect(result[1]).toEqual({ status: "fulfilled", value: 7 });
+  });
+  it("keeps the full primary search budget when Skyline and the other methods fit together", async () => {
+    const deadlines: number[] = [];
+    const [native, scan, beam, layout, skyline] = nestingRunners(
+      12,
+      async (_name, _p, end) => {
+        deadlines.push(end);
+        return {};
+      },
+      async (task) => {
+        if (!task.lane) deadlines.push(task.deadline);
+        return {};
+      },
+      async (...args) => searchBaseline(...args),
+    );
+    const d = Date.now() + 6000;
+    await Promise.all([
+      scan(problem, d),
+      beam(problem, d),
+      skyline(problem, d),
+      layout(job(), true, 11),
+      ...(["Sparrow", "OR-Tools", "PackingSolver"] as const).map((name) =>
+        native!(name, problem, d),
+      ),
+    ]);
+    expect(deadlines).toEqual(Array(6).fill(d));
   });
   it("checks every lane and offers a valid result before the sheet search finishes", async () => {
     const j = job();

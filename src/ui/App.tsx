@@ -33,6 +33,7 @@ import {
 } from "../core/sheet-placement";
 import { NestingSettings } from "./NestingSettings";
 import { NestingResults, type NestingComparison } from "./NestingResults";
+import { NestingProgressPanel } from "./NestingProgressPanel";
 import type { NestingProgress } from "../core/job-nesting";
 import { MachineSettingsEditor } from "./MachineSettingsEditor";
 import {
@@ -359,7 +360,6 @@ export default function App() {
   );
   const [nestingProgress, setNestingProgress] =
     useState<NestingProgress | null>(null);
-  const [nestingTick, setNestingTick] = useState(0);
   const [engineReport, setEngineReport] = useState<NestingComparison | null>(null);
   const nestingStarted = useRef(0);
   const nestCheckpoint = useRef<{
@@ -373,11 +373,6 @@ export default function App() {
   const nestingWorker = useRef<Worker | null>(null),
     jobRef = useRef(job);
   jobRef.current = job;
-  useEffect(() => {
-    if (!nestingBusy) return;
-    const timer = setInterval(() => setNestingTick((n) => n + 1), 500);
-    return () => clearInterval(timer);
-  }, [nestingBusy]);
   const [sheetSelection, setSheetSelection] = useState<{
     sheetId: string;
     ids: string[];
@@ -1291,7 +1286,6 @@ export default function App() {
     const snapshot = job,
       viewAtStart = targetView;
     nestingStarted.current = Date.now();
-    setNestingTick(0);
     setNestingProgress(null);
     setFillSearch(fill);
     setEngineReport(null);
@@ -2114,34 +2108,13 @@ export default function App() {
                   />
                 )}
                 {nestingBusy && (
-                  <div className="nesting-progress" role="status">
-                    <b>
-                      {nestingProgress?.phase ?? "Preparing nesting search"}
-                    </b>
-                    <p>
-                      {nestingProgress?.placed ?? 0}{" "}
-                      {!fillSearch && `/ ${nestingProgress?.total ?? job.parts.reduce((n, p) => n + p.quantity, 0)} `}
-                      copies placed · Pass {nestingProgress?.pass ?? 1}
-                    </p>
-                    <p>
-                      {Math.floor((Date.now() - nestingStarted.current) / 1000)}
-                      s elapsed
-                      {nestingProgress
-                        ? ` / ${Math.ceil(nestingProgress.budgetMs / 1000)}s current budget`
-                        : ""}
-                      {nestingProgress?.extensions
-                        ? ` · ${nestingProgress.extensions} time extensions`
-                        : ""}
-                    </p>
-                    <div className="button-row">
-                      <button onClick={() => stopNest(true)}>
-                        Stop &amp; keep best
-                      </button>
-                      <button onClick={() => stopNest(false)}>
-                        Cancel search
-                      </button>
-                    </div>
-                  </div>
+                  <NestingProgressPanel
+                    progress={nestingProgress}
+                    started={nestingStarted.current}
+                    fill={fillSearch}
+                    canKeep={!!nestCheckpoint.current && (nestingProgress?.placed ?? 0) > 0}
+                    onStop={stopNest}
+                  />
                 )}
                 {mode === "job" ? (
                   <p className="muted">

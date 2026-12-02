@@ -374,6 +374,7 @@ export async function compete(
   runScanline?: RunCandidate,
   runBeam?: RunCandidate,
   runBaseline?: RunBaseline,
+  runSkyline?: RunCandidate,
 ) {
   const start = Date.now(),
     cfg = searchSettings(value.nesting),
@@ -389,7 +390,7 @@ export async function compete(
     );
   const seed = newSearchSeed();
   const setup =
-    (run || runScanline || runBeam) && cfg.method === "auto"
+    (run || runScanline || runBeam || runSkyline) && cfg.method === "auto"
       ? prepare(value, rotate, seed)
       : undefined;
   const exact =
@@ -407,7 +408,14 @@ export async function compete(
       extensions: 0,
     };
     onProgress?.(
-      { ...stats, phase: "Optimal orientation found", sheets: 1, pass: 1 },
+      {
+        ...stats,
+        phase: "Optimal orientation found",
+        sheets: 1,
+        pass: 1,
+        methodsDone: 1,
+        methodsTotal: 1,
+      },
       layout,
     );
     return {
@@ -438,18 +446,18 @@ export async function compete(
   const participants: Promise<EngineReply & { name: string }>[] =
     setup && run
       ? engines.map(async (name) => {
-          if (
-            name === "OR-Tools" &&
-            setup.problem.groups.reduce(
+          if (name === "OR-Tools") {
+            const combinations = setup.problem.groups.reduce(
               (n, g) => n + g.count * g.angles.length,
               0,
-            ) > 4000
-          )
-            return {
-              name,
-              error: "Rectangle model exceeds search size",
-              workers: 0,
-            };
+            );
+            if (combinations > 4000)
+              return {
+                name,
+                error: `Skipped · ${combinations.toLocaleString("en-US")} copy–rotation combinations exceed this method’s 4,000 limit`,
+                workers: 0,
+              };
+          }
           try {
             return { name, ...(await run(name, setup.problem, deadline)) };
           } catch (error) {
@@ -460,6 +468,7 @@ export async function compete(
   for (const [name, solve] of [
     ["Scanline", runScanline],
     ["Beam", runBeam],
+    ["Skyline", runSkyline],
   ] as const) {
     if (!setup || !solve) continue;
     participants.push(
@@ -475,8 +484,12 @@ export async function compete(
   // Validation can accept another worker's result while the sheet search is
   // still packing. Keep every emitted checkpoint at least as good as the last.
   let checkpointScore: Score | undefined;
+  const methodsTotal = participants.length + 1;
+  let methodsDone = 0;
   let live: NestingProgress = {
-    phase: "Comparing nesting methods",
+    phase: participants.length
+      ? "Comparing nesting methods"
+      : "Searching sheet layouts",
     placed: 0,
     total: budget.copies,
     sheets: 0,
@@ -492,14 +505,14 @@ export async function compete(
     metrics?: Score,
   ) => {
     if (!onProgress) return;
-    live = p;
+    live = { ...p, methodsDone, methodsTotal };
     if (checkpoint) {
       const s = metrics ?? score(checkpoint);
       if (!checkpointScore || compareScore(s, checkpointScore) <= 0) {
         checkpointScore = s;
         onProgress(
           {
-            ...p,
+            ...live,
             placed: s.placed,
             sheets: s.sheets,
             elapsedMs: Date.now() - start,
@@ -510,12 +523,13 @@ export async function compete(
       }
     }
     onProgress({
-      ...p,
+      ...live,
       placed: checkpointScore?.placed ?? p.placed,
       sheets: checkpointScore?.sheets ?? p.sheets,
       elapsedMs: Date.now() - start,
     });
   };
+  publish(live);
   const results = participants.map(async (task) => {
     const { name, rows, alternatives, workers, error } = await task;
     let layout: ReturnType<typeof candidate> | undefined;
@@ -530,22 +544,29 @@ export async function compete(
         status = (e as Error).message;
       }
     }
-    if (layout) {
-      status = "valid";
-      if (
-        onProgress &&
-        (!checkpointScore || compareScore(layout.metrics, checkpointScore) < 0)
-      )
-        publish(
-          { ...live, phase: name + " improved the layout" },
-          { ...layout.value, nesting: { ...cfg, seed } },
-          layout.metrics,
-        );
-    }
+    methodsDone++;
+    if (layout) status = "valid";
+    if (
+      layout &&
+      onProgress &&
+      (!checkpointScore || compareScore(layout.metrics, checkpointScore) < 0)
+    ) {
+      publish(
+        { ...live, phase: name + " improved the layout" },
+        { ...layout.value, nesting: { ...cfg, seed } },
+        layout.metrics,
+      );
+    } else publish(live);
     return { name, layout, status, workers };
   });
   const reportProgress =
-    onProgress && (participants.length ? publish : onProgress);
+    onProgress &&
+    (participants.length
+      ? publish
+      : (p: NestingProgress, checkpoint?: Workspace) => {
+          live = { ...p, methodsDone, methodsTotal };
+          onProgress(live, checkpoint);
+        });
   const baseline = runBaseline
     ? await runBaseline(value, rotate, seed, reportProgress).catch(() =>
         searchBaseline(
@@ -568,6 +589,14 @@ export async function compete(
     measure?: number;
   }[] = [];
   let bestScore = score(best);
+  methodsDone++;
+  if (
+    participants.length &&
+    bestScore.placed &&
+    (!checkpointScore || compareScore(bestScore, checkpointScore) < 0)
+  )
+    publish(live, best, bestScore);
+  else publish(live);
   const scores = new Map([[winner, bestScore]]);
   trials.push({
     name: winner,
@@ -580,7 +609,7 @@ export async function compete(
   // Fair, repeatable tie selection using the search seed, independent of worker
   // completion order. A fully retained input layout avoids needless movement.
   const tieOrder = [
-    ...new Set([winner, ...engines, "Scanline", "Beam"]),
+    ...new Set([winner, ...engines, "Scanline", "Beam", "Skyline"]),
   ].sort();
   let random = seed;
   for (let i = tieOrder.length - 1; i > 0; i--) {

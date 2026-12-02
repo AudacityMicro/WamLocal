@@ -12,7 +12,7 @@ import type {
 import type { RunBaseline } from "./nesting-baseline";
 import { searchBudget } from "./nesting-search";
 
-export type Solver = "scanline" | "beam";
+export type Solver = "scanline" | "beam" | "skyline";
 export type LocalTask = {
   solver: Solver;
   problem: Problem;
@@ -20,6 +20,7 @@ export type LocalTask = {
   lane: number;
   lanes: number;
 };
+const extraPassPriority = 4;
 
 // Defer dispatch one microtask so all methods in a competition enter the same
 // queue. As a task finishes, the next one that fits takes the freed slots.
@@ -36,9 +37,15 @@ export function nestingPool(capacity: number) {
     for (;;) {
       const index = queue.findIndex((t) => t.weight <= free);
       if (index < 0) return;
-      const waves = Math.ceil(
-        (slots - free + queue.reduce((n, t) => n + t.weight, 0)) / slots,
+      // Extra passes use freed slots. Their presence in the queue shouldn't
+      // halve every method's time budget when all primary searches already fit.
+      const extraPass = queue[index].priority === extraPassPriority;
+      const pendingWeight = queue.reduce(
+        (n, t) =>
+          extraPass || t.priority !== extraPassPriority ? n + t.weight : n,
+        0,
       );
+      const waves = Math.ceil((slots - free + pendingWeight) / slots);
       const [task] = queue.splice(index, 1);
       free -= task.weight;
       task.start(waves);
@@ -108,7 +115,7 @@ export function nestingRunners(
     });
   const local = (name: Solver) =>
     localSearch(name, cpus, !!native, (task) =>
-      schedule(1, task.lane ? 4 : 0, async (waves) =>
+      schedule(1, task.lane ? extraPassPriority : 0, async (waves) =>
         Date.now() >= task.deadline
           ? { error: "Search budget elapsed in queue", workers: 0 }
           : launch({ ...task, deadline: slice(task.deadline, waves) }),
@@ -130,7 +137,13 @@ export function nestingRunners(
       ),
     );
   };
-  return [run, local("scanline"), local("beam"), layout] as const;
+  return [
+    run,
+    local("scanline"),
+    local("beam"),
+    layout,
+    local("skyline"),
+  ] as const;
 }
 
 export function localSearch(
@@ -141,9 +154,10 @@ export function localSearch(
 ): RunCandidate {
   return async (problem, deadline) => {
     const copies = problem.groups.reduce((n, g) => n + g.count, 0);
-    const lanes = searchWorkers(cpus, native, copies, deadline - Date.now())[
-      solver
-    ];
+    const lanes =
+      solver === "skyline"
+        ? 1
+        : searchWorkers(cpus, native, copies, deadline - Date.now())[solver];
     const results = await Promise.allSettled(
       Array.from({ length: lanes }, (_, lane) =>
         launch({ solver, problem, deadline, lane, lanes }),

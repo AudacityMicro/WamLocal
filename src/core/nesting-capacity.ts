@@ -15,7 +15,8 @@ export function searchWorkers(
 ) {
   const counts = { scanline: 1, beam: 1 };
   if (copies < 24 || ms < 1000 || !Number.isFinite(cpus)) return counts;
-  // Budget for the UI, the sheet search and both local solvers. Native
+  // Size extra Scanline and Beam passes around the longer-running solvers.
+  // The short Skyline pass shares a slot with queued work through nestingPool.
   // PackingSolver uses one slot, and Sparrow and OR-Tools have their own pools.
   // Reserve their maximum for this job even if launches cross the 3 s threshold.
   const nativeSlots = native

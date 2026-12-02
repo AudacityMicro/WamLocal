@@ -40,7 +40,11 @@ For repeated parts, Beam also tries two copies as a block. It rotates the cleara
 
 Beam fills the current sheet, repeats a pattern while demand supports every member and searches the remaining copies. In multi-part complete-set mode, each branch places one member of each included definition per round and only completed rounds are eligible results.
 
-**Automatic** starts Beam and Scanline in separate workers on eligible jobs. Both use identical rectangular stock, up to 2,000 requested copies and a boundary-vertex budget. Locked placements, preserved layouts and shaped stock use the existing constrained search. Wam Local checks each proposal against the original geometry before it can win.
+## Skyline
+
+Skyline treats each part's clearance bounding box as a rectangle. It tests the permitted angles once per part family and fits each box against corners of the stepped boundary of the occupied sheet. It compares passes in both sweep directions, favoring either a small footprint or little empty space trapped under the next box. This approach suits rectangular blanks. Deep concavities and holes can make its bounding boxes waste material. The placement heuristic draws on Wei, Oon, Zhu and Lim's skyline representation. [Paper](https://www.sciencedirect.com/science/article/pii/S0377221711005510)
+
+**Automatic** schedules Beam, Scanline and Skyline in separate workers on eligible jobs. All three use identical rectangular stock, up to 2,000 requested copies and a boundary-vertex budget. Locked placements, preserved layouts and shaped stock use the existing constrained search. Wam Local checks each proposal against the original geometry before it can win.
 
 ## Repeating a comparison
 

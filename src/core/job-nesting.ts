@@ -18,6 +18,8 @@ import {
 } from "./nesting-search";
 
 export type NestingProgress = {
+  methodsDone?: number;
+  methodsTotal?: number;
   phase: string;
   placed: number;
   total: number;

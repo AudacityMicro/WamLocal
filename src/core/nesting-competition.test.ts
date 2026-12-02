@@ -20,6 +20,33 @@ function example() {
   return job;
 }
 describe("competing nesting engines", () => {
+  it("counts every finished method once, including the rectangle size skip", async () => {
+    const job = example();
+    job.parts[0].quantity = 12;
+    job.nesting!.rotationStep = 1;
+    const updates: number[] = [];
+    const run = vi.fn(async () => ({ error: "No layout" }));
+    const { report } = await compete(
+      job,
+      true,
+      (p) => {
+        expect(p.methodsTotal).toBe(5);
+        updates.push(p.methodsDone!);
+      },
+      run,
+      undefined,
+      undefined,
+      undefined,
+      async () => ({ error: "No layout" }),
+    );
+    expect([...new Set(updates)]).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(updates).toEqual([...updates].sort((a, b) => a - b));
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(report.trials.find((t) => t.name === "OR-Tools")).toMatchObject({
+      workers: 0,
+      status: expect.stringContaining("4,320"),
+    });
+  });
   it("retains the validated layout when engines overlap, exceed the sheet limit or rotate forbidden copies", async () => {
     const job = example();
     job.nesting!.allowNewSheets = false;

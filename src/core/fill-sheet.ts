@@ -27,6 +27,7 @@ export async function fillOneSheet(
   runScanline?: RunCandidate,
   runBeam?: RunCandidate,
   runBaseline?: RunBaseline,
+  runSkyline?: RunCandidate,
 ) {
   if (!canFillOneSheet(job))
     throw Error(
@@ -127,6 +128,7 @@ export async function fillOneSheet(
     runScanline,
     runBeam,
     runBaseline,
+    runSkyline,
   );
   const value = "sheets" in result.value ? applyLayout(result.value) : job;
   return {
