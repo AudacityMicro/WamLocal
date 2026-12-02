@@ -1,6 +1,7 @@
 import Clipper from "clipper-lib";
 import { area, bounds, transformed } from "./geometry";
 import { polygonIntersectionArea, nestingFootprint } from "./nesting";
+import { pointInPaths } from "./path-math";
 import {
   processClearance,
   searchSettings,
@@ -23,21 +24,39 @@ function offset(points: Point[], d: number) {
   co.Execute(out, d * S);
   return out.map(up) as Point[][];
 }
-function occupied(p: Part, clearance: number, holes: boolean) {
+export function occupiedFootprint(p: Part, clearance: number, holes: boolean) {
   // Share SVGnest's boundary so different arc approximations cannot
   // invalidate a layout when it becomes a fixed placement in another pass.
-  if (!holes)
-    return [
-      nestingFootprint(p, clearance).map((v) => ({
-        x: v.x + p.x,
-        y: v.y + p.y,
-      })),
-    ];
   const paths: Point[][] = [
     nestingFootprint(p, clearance).map((v) => ({ x: v.x + p.x, y: v.y + p.y })),
   ];
-  for (const c of transformed(p))
-    if (c.closed && c.hole) paths.push(...offset(c.points, -clearance));
+  if (!holes) return paths;
+  const contours = transformed(p);
+  const positive = contours.filter(
+    (c) => !c.hole && c.closed && c.points.length,
+  );
+  const openBounds = contours
+    .filter((c) => !c.closed && c.points.length)
+    .map((c) => bounds(c.points));
+  for (const c of contours) {
+    if (!c.closed || !c.hole) continue;
+    // An aperture containing a retained island or crossed by open geometry
+    // cannot be offered as an empty pocket. Keep that aperture reserved.
+    if (positive.some((other) => pointInPaths([c.points], other.points[0])))
+      continue;
+    const b = bounds(c.points);
+    if (
+      openBounds.some(
+        (q) =>
+          q.x - clearance <= b.x + b.width &&
+          q.x + q.width + clearance >= b.x &&
+          q.y - clearance <= b.y + b.height &&
+          q.y + q.height + clearance >= b.y,
+      )
+    )
+      continue;
+    paths.push(...offset(c.points, -clearance));
+  }
   return paths;
 }
 function outside(paths: Point[][], allowed: Point[][]) {
@@ -154,7 +173,7 @@ export function advancedPack(
     ].join("|");
     let fp = cache.get(key);
     if (!fp) {
-      fp = occupied({ ...p, x: 0, y: 0 }, clearance(p), allowHoles);
+      fp = occupiedFootprint({ ...p, x: 0, y: 0 }, clearance(p), allowHoles);
       cache.set(key, fp);
     }
     return p.x || p.y

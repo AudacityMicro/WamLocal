@@ -299,7 +299,17 @@ export function packSheet(
       provider: "MaxRects + outline verification",
       timedOut: false,
     };
-  if (cfg.insideHoles) {
+  // Clipper's MinkowskiSum materializes a quadrilateral for every edge pair
+  // in one uninterruptible call. Dense tessellations can exhaust a short search
+  // budget on a single pair. Use deadline-aware outline placement for that batch.
+  const [largest = 0, second = 0] = shapes
+    .map((s) => s.polygon.length)
+    .sort((a, b) => b - a);
+  const pairBudget = Math.min(
+    32768,
+    Math.max(512, (deadline - Date.now()) * 8),
+  );
+  if (cfg.insideHoles || largest * second > pairBudget) {
     const advanced = advancedPack(
       project,
       allowRotation,

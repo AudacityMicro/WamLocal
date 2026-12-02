@@ -2,10 +2,26 @@ import {
   compete,
   type EngineReply,
   type RunEngine,
+  type RunScanline,
 } from "../core/nesting-competition";
 import { fillOneSheet } from "../core/fill-sheet";
 
 const pending = new Map<string, (result: EngineReply) => void>();
+const runScanline: RunScanline = (problem, deadline) =>
+  new Promise((resolve) => {
+    const worker = new Worker(
+      new URL("./scanline.worker.ts", import.meta.url),
+      { type: "module" },
+    );
+    const finish = (reply: EngineReply) => {
+      worker.terminate();
+      resolve(reply);
+    };
+    worker.onmessage = ({ data }) => finish(data);
+    worker.onerror = (event) =>
+      finish({ error: event.message || "Scanline worker failed" });
+    worker.postMessage({ problem, deadline });
+  });
 const run: RunEngine = (name, problem, deadline) =>
   new Promise((resolve) => {
     pending.set(name, resolve);
@@ -28,8 +44,15 @@ self.onmessage = async (e) => {
           e.data.rotate,
           progress,
           engine,
+          runScanline,
         )
-      : await compete(e.data.value, e.data.rotate, progress, engine);
+      : await compete(
+          e.data.value,
+          e.data.rotate,
+          progress,
+          engine,
+          runScanline,
+        );
     self.postMessage({ ok: true, ...result });
   } catch (error) {
     self.postMessage({ ok: false, error: (error as Error).message });

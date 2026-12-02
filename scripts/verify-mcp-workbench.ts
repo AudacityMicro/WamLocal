@@ -437,7 +437,7 @@ try {
     name: "SH Shim",
   });
   await copyFile(
-    "fixtures/dxf/shim-duplicate.dxf",
+    "fixtures/dxf/synthetic-duplicate-plate.dxf",
     path.join(root, "Shim.dxf"),
   );
   const shimImported = await call("import_parts", {

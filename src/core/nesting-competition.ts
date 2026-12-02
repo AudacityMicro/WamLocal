@@ -1,4 +1,4 @@
-import { rotationAngles } from "./advanced-nesting";
+import { occupiedFootprint, rotationAngles } from "./advanced-nesting";
 import {
   definitionContours,
   materialsCompatible,
@@ -7,7 +7,7 @@ import {
 } from "./job";
 import { nestJobDetailed, type NestingProgress } from "./job-nesting";
 import { id, type Part, type Project } from "./model";
-import { nestingFootprint, packSheet } from "./nesting";
+import { packSheet } from "./nesting";
 import {
   layoutMetrics,
   newSearchSeed,
@@ -24,9 +24,21 @@ export type Problem = {
   height: number;
   bins: number;
   seed: number;
-  groups: { polygon: number[][]; angles: number[]; count: number }[];
+  objective?: "compact" | "width" | "height";
+  completeSets?: boolean;
+  groups: {
+    polygon: number[][];
+    holes?: number[][][];
+    angles: number[];
+    count: number;
+    setKey?: string;
+  }[];
 };
 export type EngineReply = { rows?: number[][]; error?: string };
+export type RunScanline = (
+  problem: Problem,
+  deadline: number,
+) => Promise<EngineReply>;
 export type RunEngine = (
   name: Engine,
   problem: Problem,
@@ -114,6 +126,8 @@ function prepare(value: Workspace, rotate: boolean, seed: number) {
     width,
     height,
     seed,
+    objective: cfg.objective,
+    completeSets: cfg.completeSets,
     bins: isJob(value)
       ? Math.min(
           count,
@@ -138,16 +152,24 @@ function prepare(value: Workspace, rotate: boolean, seed: number) {
     if (i === undefined) {
       // Native engines rotate an already tessellated offset. Allow for rounding
       // differences when the final validator offsets the rotated source geometry.
-      const polygon = nestingFootprint(
-        { ...p, rotation: 0 },
+      const [polygon, ...holes] = occupiedFootprint(
+        { ...p, x: 0, y: 0, rotation: 0 },
         clearance + 0.02,
-      ).map((v) => [v.x, v.y]);
-      vertices += polygon.length;
+        cfg.insideHoles,
+      ).map((path) => path.map((v) => [v.x, v.y]));
+      vertices +=
+        polygon.length + holes.reduce((sum, path) => sum + path.length, 0);
       if (vertices > 40_000) return;
       i = groups.length;
       indices.set(key, i);
       groups.push([]);
-      problem.groups.push({ polygon, angles, count: 0 });
+      problem.groups.push({
+        polygon,
+        holes,
+        angles,
+        count: 0,
+        setKey: p.definitionId ?? p.id,
+      });
     }
     groups[i].push(p);
     problem.groups[i].count++;
@@ -272,6 +294,7 @@ export async function compete(
   rotateArg?: boolean,
   onProgress?: Progress,
   run?: RunEngine,
+  runScanline?: RunScanline,
 ) {
   const start = Date.now(),
     cfg = searchSettings(value.nesting),
@@ -287,8 +310,10 @@ export async function compete(
     );
   const seed = newSearchSeed();
   const setup =
-    run && cfg.method === "auto" ? prepare(value, rotate, seed) : undefined;
-  const participants =
+    (run || runScanline) && cfg.method === "auto"
+      ? prepare(value, rotate, seed)
+      : undefined;
+  const participants: Promise<EngineReply & { name: string }>[] =
     setup && run
       ? engines.map(async (name) => {
           if (
@@ -306,6 +331,18 @@ export async function compete(
           }
         })
       : [];
+  if (setup && runScanline) {
+    participants.push(
+      (async () => {
+        const name = "Wam Scanline";
+        try {
+          return { name, ...(await runScanline(setup.problem, deadline)) };
+        } catch (error) {
+          return { name, error: String(error) };
+        }
+      })(),
+    );
+  }
   const baseline = isJob(value)
     ? (() => {
         const { job, ...report } = nestJobDetailed(value, rotate, {
