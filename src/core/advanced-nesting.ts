@@ -169,13 +169,15 @@ export function advancedPack(
     a.x + a.width > b.x + 1e-6 &&
     a.y < b.y + b.height - 1e-6 &&
     a.y + a.height > b.y + 1e-6;
+  const irregularStock =
+    project.stock.outline || project.stock.exclusions?.length;
+  const insideRectangle = (b: ReturnType<typeof bounds>) =>
+    b.x >= edge - 1e-5 &&
+    b.y >= edge - 1e-5 &&
+    b.x + b.width <= project.stock.width - edge + 1e-5 &&
+    b.y + b.height <= project.stock.height - edge + 1e-5;
   const insideStock = (fp: Point[][], b: ReturnType<typeof bounds>) =>
-    project.stock.outline || project.stock.exclusions?.length
-      ? !outside(fp, allowed)
-      : b.x >= edge - 1e-5 &&
-        b.y >= edge - 1e-5 &&
-        b.x + b.width <= project.stock.width - edge + 1e-5 &&
-        b.y + b.height <= project.stock.height - edge + 1e-5;
+    irregularStock ? !outside(fp, allowed) : insideRectangle(b);
   const orientationKeys = new WeakMap<Point[][], string>();
   const lockedPaths = locked.map(footprints);
   const lockedBounds = lockedPaths.map((fp) => bounds(fp.flat()));
@@ -304,8 +306,8 @@ export function advancedPack(
                   ys.add(y - b.y);
               }
         const contacts = {
-          xx: [...xs].sort((a, b) => a - b),
-          yy: [...ys].sort((a, b) => a - b),
+          x: new Set(xs),
+          y: new Set(ys),
         };
         const samples = { coarse: 24, normal: 64, fine: 160 }[cfg.detail];
         const increment = Math.max(
@@ -325,15 +327,10 @@ export function advancedPack(
           y += increment
         )
           ys.add(y);
-        const grid = {
-          xx: [...xs].sort((a, b) => a - b),
-          yy: [...ys].sort((a, b) => a - b),
-        };
-        for (const positions of cfg.detail === "fine"
-          ? [grid]
-          : [contacts, grid]) {
-          const xx = [...positions.xx],
-            yy = positions.yy;
+        const fine = cfg.detail === "fine";
+        for (const onGrid of fine ? [true] : [false, true]) {
+          const xx = [...(onGrid ? xs : contacts.x)].sort((a, b) => a - b),
+            yy = [...(onGrid ? ys : contacts.y)].sort((a, b) => a - b);
           if (trial % 2) xx.reverse();
           const primary = cfg.objective === "width" ? xx : yy,
             secondary = cfg.objective === "width" ? yy : xx;
@@ -342,16 +339,22 @@ export function advancedPack(
               const x = cfg.objective === "width" ? first : second,
                 y = cfg.objective === "width" ? second : first;
               if (Date.now() > deadline) break search;
-              const moved = fp.map((c) =>
-                c.map((v) => ({ x: v.x + x, y: v.y + y })),
-              );
+              // The grid includes contact points already checked in the first pass.
+              if (onGrid && !fine && contacts.x.has(x) && contacts.y.has(y))
+                continue;
               const movedBounds = { ...b, x: b.x + x, y: b.y + y };
+              if (!irregularStock && !insideRectangle(movedBounds)) continue;
+              let moved: Point[][] | undefined;
+              const movedPaths = () =>
+                (moved ??= fp.map((c) =>
+                  c.map((v) => ({ x: v.x + x, y: v.y + y })),
+                ));
               if (
-                !insideStock(moved, movedBounds) ||
+                (irregularStock && outside(movedPaths(), allowed)) ||
                 regions.some(
                   (q, j) =>
                     overlapsBox(movedBounds, regionBounds[j]) &&
-                    polygonIntersectionArea(moved, q, true) > 1e-5,
+                    polygonIntersectionArea(movedPaths(), q, true) > 1e-5,
                 )
               )
                 continue;

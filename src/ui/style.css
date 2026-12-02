@@ -1210,6 +1210,17 @@ section h3 {
   line-height: 1.6;
 }
 
+.nesting-results {
+  margin-top: 0.65rem;
+}
+.nesting-results table {
+  width: 100%;
+  margin-top: 0.5rem;
+  text-align: left;
+}
+.nesting-results th, .nesting-results td {
+  padding: 0.3rem 0.5rem;
+}
 .nesting-options {
   padding: 0;
   border: 0;
@@ -1268,6 +1279,8 @@ section h3 {
 .nesting-controls-header {
   display: flex;
   justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
   margin-bottom: 12px;
 }
 .nesting-controls-header button {

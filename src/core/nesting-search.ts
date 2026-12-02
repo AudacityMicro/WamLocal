@@ -198,17 +198,21 @@ export function orderParts(
   }
   return out;
 }
+export function layoutMetrics(
+  parts: Part[],
+  objective: ReturnType<typeof searchSettings>["objective"],
+) {
+  if (!parts.length) return { score: 0, measure: 0 };
+  const m = parts.map(size),
+    w = Math.max(...m.map((v) => v.maxX)) - Math.min(...m.map((v) => v.minX)),
+    h = Math.max(...m.map((v) => v.maxY)) - Math.min(...m.map((v) => v.minY));
+  if (objective === "height") return { score: h * 10000 + w, measure: h };
+  if (objective === "width") return { score: w * 10000 + h, measure: w };
+  return { score: w * h, measure: w * h };
+}
 export function layoutScore(
   parts: Part[],
   objective: ReturnType<typeof searchSettings>["objective"],
 ) {
-  if (!parts.length) return 0;
-  const m = parts.map(size),
-    w = Math.max(...m.map((v) => v.maxX)) - Math.min(...m.map((v) => v.minX)),
-    h = Math.max(...m.map((v) => v.maxY)) - Math.min(...m.map((v) => v.minY));
-  return objective === "height"
-    ? h * 10000 + w
-    : objective === "width"
-      ? w * 10000 + h
-      : w * h;
+  return layoutMetrics(parts, objective).score;
 }

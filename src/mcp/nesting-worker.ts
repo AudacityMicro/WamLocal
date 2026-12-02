@@ -1,13 +1,13 @@
 import { parentPort, workerData } from "node:worker_threads";
-import { nestJobDetailed } from "../core/job-nesting";
-import { nestSheetDetailed } from "../core/sheet-nesting";
+import { nodeCompetition } from "./compete";
+import type { Project } from "../core/model";
 import { sheetProject } from "../core/job";
 import { editView } from "../core/job-ops";
 try {
   const progress = (progress: unknown, checkpoint?: unknown) =>
     parentPort!.postMessage({ type: "progress", progress, checkpoint });
   if (workerData.sheetId) {
-    const result = nestSheetDetailed(
+    const result = await nodeCompetition(
       sheetProject(workerData.job, workerData.sheetId),
       workerData.rotate,
       progress,
@@ -17,15 +17,15 @@ try {
       job: editView(
         workerData.job,
         { kind: "sheet", id: workerData.sheetId },
-        result.value,
+        result.value as Project,
       ),
       report: result.report,
     });
   } else {
-    const { job, ...report } = nestJobDetailed(
+    const { value: job, report } = await nodeCompetition(
       workerData.job,
       workerData.rotate,
-      { onProgress: progress },
+      progress,
     );
     parentPort!.postMessage({ type: "done", job, report });
   }

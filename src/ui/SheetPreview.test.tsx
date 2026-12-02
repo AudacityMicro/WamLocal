@@ -50,8 +50,11 @@ afterEach(async () => {
   host.remove();
   vi.unstubAllGlobals();
 });
-async function fixture() {
+async function fixture(
+  settings: { enforceSpacing?: boolean; snapAlignment?: boolean } = {},
+) {
   const job = newJob();
+  Object.assign(job.sheets[0], settings);
   job.parts = [0, 1, 2].map((i) => ({
     ...makePart("Part " + i, [rectangle(20, 20)], 0, 0),
     materialId: job.materials[0].id,
@@ -179,11 +182,39 @@ describe("sheet selection gestures", () => {
       15,
       15,
     );
-    await pointer(svg, "pointermove", 44, 15);
+    await pointer(svg, "pointermove", 44, 75);
     expect(host.querySelector('[data-alignment-guide="x"]')).not.toBeNull();
-    await pointer(svg, "pointerup", 44, 15);
+    await pointer(svg, "pointerup", 44, 75);
     expect(host.querySelector("[data-alignment-guide]")).toBeNull();
     expect(transform.mock.calls[0][1][0].change.x).toBe(40);
+  });
+  it("keeps the last legal preview and commits it after an invalid drag sample", async () => {
+    const svg = await fixture({ snapAlignment: false });
+    const part = host.querySelector('[data-placement-id="p0"]')!;
+    const path = part.querySelector("path")!;
+    await pointer(part, "pointerdown", 15, 15);
+    await pointer(svg, "pointermove", 15, 45);
+    const legal = path.getAttribute("d");
+    expect(legal).toContain("M10,40");
+    await pointer(svg, "pointermove", 45, 15);
+    expect(path.getAttribute("d")).toBe(legal);
+    await pointer(svg, "pointermove", -15, 45);
+    expect(path.getAttribute("d")).toBe(legal);
+    await pointer(svg, "pointerup", -15, 45);
+    expect(transform.mock.calls[0][1]).toEqual([
+      { id: "p0", change: { x: 10, y: 40 } },
+    ]);
+  });
+  it("allows dragging through an overlap when spacing enforcement is off", async () => {
+    const svg = await fixture({ enforceSpacing: false, snapAlignment: false });
+    const part = host.querySelector('[data-placement-id="p0"]')!;
+    await pointer(part, "pointerdown", 15, 15);
+    await pointer(svg, "pointermove", 45, 15);
+    expect(part.querySelector("path")?.getAttribute("d")).toContain("M40,10");
+    await pointer(svg, "pointerup", 45, 15);
+    expect(transform.mock.calls[0][1]).toEqual([
+      { id: "p0", change: { x: 40, y: 10 } },
+    ]);
   });
   it("toggles Ctrl-click and selects every part with Ctrl+A", async () => {
     const svg = await fixture(),

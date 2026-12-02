@@ -1,0 +1,4 @@
+packingsolver==0.1.1402
+spyrrow==0.10.0
+ortools==9.15.6755
+pyinstaller==6.22.3

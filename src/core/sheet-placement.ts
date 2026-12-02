@@ -1,4 +1,4 @@
-import { id } from "./model";
+import { id, type Project } from "./model";
 import {
   jobSchema,
   sheetProject,
@@ -9,31 +9,43 @@ import {
 } from "./job";
 import { packSheet } from "./nesting";
 import { defaultMachineSettings } from "./machine-settings";
-function manualProject(job: Job, sheetId: string) {
-  const project = sheetProject(job, sheetId);
-  project.machineSettings ??= {
-    ...defaultMachineSettings(job.machine),
-    kerf: project.material.kerf,
-    abrasive: project.material.abrasive ?? defaultMachineSettings(job.machine).abrasive,
+function withMachineBounds(project: Project): Project {
+  if (project.machineSettings) return project;
+  const machine = defaultMachineSettings(project.machine);
+  return {
+    ...project,
+    machineSettings: {
+      ...machine,
+      kerf: project.material.kerf,
+      abrasive: project.material.abrasive ?? machine.abrasive,
+    },
   };
-  return project;
 }
+
+export function isSheetLayoutLegal(project: Project): boolean {
+  try {
+    packSheet(
+      {
+        ...withMachineBounds(project),
+        parts: project.parts.map((p) => ({ ...p, locked: true })),
+      },
+      false,
+      0,
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function assertSheetSpacing(job: Job, sheetId: string) {
   const sheet = job.sheets.find((s) => s.id === sheetId);
   if (!sheet) throw Error("Unknown sheet");
   if (sheet.enforceSpacing === false || !sheet.placements.length) return;
-  const project = manualProject(job, sheetId);
-  try {
-    packSheet(
-      { ...project, parts: project.parts.map((p) => ({ ...p, locked: true })) },
-      false,
-      0,
-    );
-  } catch {
+  if (!isSheetLayoutLegal(sheetProject(job, sheetId)))
     throw Error(
       "Placement violates nesting spacing, edge margin, stock cutouts or machine bounds. Move it elsewhere or turn off Enforce nesting spacing.",
     );
-  }
 }
 export type PlacementChange = Partial<
   Pick<Sheet["placements"][number], "x" | "y" | "rotation" | "locked">
@@ -114,7 +126,7 @@ export function addSheetPart(
     ),
   });
   if (sheet.enforceSpacing !== false) {
-    const project = manualProject(next, sheetId);
+    const project = withMachineBounds(sheetProject(next, sheetId));
     const packed = packSheet(
       {
         ...project,
