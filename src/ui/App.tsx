@@ -1315,8 +1315,8 @@ export default function App() {
     };
     worker.onmessage = (e) => {
       if (e.data.type === "engine" && window.nestingEngines) {
-        const {name, problem, deadline} = e.data;
-        void window.nestingEngines.run(searchId,name,problem,deadline)
+        const {name, problem, deadline, workers} = e.data;
+        void window.nestingEngines.run(searchId,name,problem,deadline,workers)
           .catch((e: Error) => ({ error:e.message }))
           .then(result => {
             if(nestingWorker.current === worker) worker.postMessage({type:"engine-result",name,result});
@@ -1388,12 +1388,21 @@ export default function App() {
       finish();
       notify("Nesting worker failed; job was preserved");
     };
-    worker.postMessage({
-      fillSheetId: fill ? sheetId : undefined,
-      native: !!window.nestingEngines,
-      value: outputsJob ? job : { ...targetProject, nesting: job.nesting },
-      rotate,
-    });
+    const start = (processors: number, native: boolean) => {
+      if (nestingWorker.current !== worker) return;
+      worker.postMessage({
+        fillSheetId: fill ? sheetId : undefined,
+        processors, native,
+        value: outputsJob ? job : { ...targetProject, nesting: job.nesting },
+        rotate,
+      });
+    };
+    if (window.nestingEngines)
+      void window.nestingEngines.capacity().then(
+        ({processors,native}) => start(processors,native),
+        () => start(navigator.hardwareConcurrency,false),
+      );
+    else start(navigator.hardwareConcurrency,false);
   }
   function finishPen(closed = true) {
     if (draft.length < 2) return;

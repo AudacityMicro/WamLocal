@@ -425,7 +425,12 @@ function pack(
   return trial;
 }
 
-export function solveBeam(problem: Problem, deadline: number): EngineReply {
+export function solveBeam(
+  problem: Problem,
+  deadline: number,
+  lane = 0,
+  lanes = 1,
+): EngineReply {
   const start = Date.now(),
     budget = deadline - start;
   if (budget <= 0) return { error: "Time limit before a placement" };
@@ -449,14 +454,10 @@ export function solveBeam(problem: Problem, deadline: number): EngineReply {
     if (!keys.has(k)) keys.set(k, keys.size);
     return keys.get(k)!;
   });
-  let best = pack(
-    problem,
-    blocks,
-    families,
-    keys.size,
-    1,
-    start + budget * 0.18,
-  );
+  let best: Trial =
+    lane === 0
+      ? pack(problem, blocks, families, keys.size, 1, start + budget * 0.18)
+      : { rows: [], sheets: 0, score: Infinity };
   if (!problem.completeSets || keys.size === 1) {
     const until = start + budget * 0.32;
     for (const [i, group] of shapes.entries()) {
@@ -465,11 +466,14 @@ export function solveBeam(problem: Problem, deadline: number): EngineReply {
         blocks.push(...pairBlocks(group, problem, until));
     }
   }
-  for (const [width, until] of [
+  const passes = [
     [2, start + budget * 0.48],
     [6, start + budget * 0.72],
     [16, deadline],
-  ]) {
+  ];
+  for (const [i, [width, serialUntil]] of passes.entries()) {
+    if (i % lanes !== lane) continue;
+    const until = i + lanes >= passes.length ? deadline : serialUntil;
     if (Date.now() >= until) continue;
     const trial = pack(problem, blocks, families, keys.size, width, until);
     if (

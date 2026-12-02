@@ -44,6 +44,7 @@ export type JobNestingReport = {
   seed: number;
 };
 type Options = {
+  deadline?: number;
   onProgress?: (progress: NestingProgress, checkpoint?: Job) => void;
   now?: () => number;
   seed?: number;
@@ -70,7 +71,7 @@ export function nestJobDetailed(
     );
   rotate ??= cfg.allowRotation;
   const budget = searchBudget(job, rotate),
-    clock = createSearchClock(budget, options.now);
+    clock = createSearchClock(budget, options.now, options.deadline);
   const materials = new Map(job.materials.map((m) => [m.id, m]));
   const process = (materialId: string, override?: Part["process"]) => ({
     ...(override ?? materials.get(materialId)!),

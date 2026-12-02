@@ -15,6 +15,7 @@ export function nestSheetDetailed(
   rotate = project.nesting?.allowRotation ?? true,
   onProgress?: (progress: NestingProgress, checkpoint?: Project) => void,
   seed = newSearchSeed(),
+  deadline?: number,
 ) {
   project = {
     ...project,
@@ -22,7 +23,7 @@ export function nestSheetDetailed(
   };
   const cfg = searchSettings(project.nesting),
     budget = searchBudget(project, rotate),
-    clock = createSearchClock(budget);
+    clock = createSearchClock(budget, undefined, deadline);
   const setPartIds = [...new Set(project.parts.map((p) => p.definitionId ?? p.id))];
   const balanced = (parts: Project["parts"]) => {
     const counts = new Map<string, number>();

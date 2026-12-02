@@ -3,7 +3,9 @@ import { nodeCompetition } from "./compete";
 import type { Project } from "../core/model";
 import { sheetProject } from "../core/job";
 import { editView } from "../core/job-ops";
+import { sessionCpuPool } from "./nesting-cpu";
 try {
+  const pool = sessionCpuPool(workerData.cpu);
   const progress = (progress: unknown, checkpoint?: unknown) =>
     parentPort!.postMessage({ type: "progress", progress, checkpoint });
   if (workerData.sheetId) {
@@ -11,6 +13,8 @@ try {
       sheetProject(workerData.job, workerData.sheetId),
       workerData.rotate,
       progress,
+      undefined,
+      pool,
     );
     parentPort!.postMessage({
       type: "done",
@@ -26,9 +30,13 @@ try {
       workerData.job,
       workerData.rotate,
       progress,
+      undefined,
+      pool,
     );
     parentPort!.postMessage({ type: "done", job, report });
   }
 } catch (error) {
   parentPort!.postMessage({ type: "error", error: (error as Error).message });
+} finally {
+  workerData.cpu.close();
 }

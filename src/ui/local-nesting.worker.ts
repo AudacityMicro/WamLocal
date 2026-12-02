@@ -6,5 +6,7 @@ self.onmessage = ({ data }) =>
     (data.solver === "beam" ? solveBeam : solveScanline)(
       data.problem,
       data.deadline,
+      data.lane,
+      data.lanes,
     ),
   );

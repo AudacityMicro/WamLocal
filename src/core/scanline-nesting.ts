@@ -457,7 +457,12 @@ function repeatedRows(problem: Problem, expired: () => boolean): Trial {
   return best;
 }
 
-export function solveScanline(problem: Problem, deadline: number): EngineReply {
+export function solveScanline(
+  problem: Problem,
+  deadline: number,
+  lane = 0,
+  lanes = 1,
+): EngineReply {
   const expired = () => Date.now() >= deadline;
   const area = (path: number[][]) =>
     Math.abs(
@@ -468,19 +473,30 @@ export function solveScanline(problem: Problem, deadline: number): EngineReply {
     ) / 2;
   const sizes = problem.groups.map((g) => area(g.polygon));
   const initial = sizes.map((_, i) => i).sort((a, b) => sizes[b] - sizes[a]);
+  // Mixed jobs keep their original adaptive order search on lane zero. Each
+  // additional lane starts at a different family and explores its own swaps.
+  if (lane && initial.length > 1) {
+    const shift =
+      1 +
+      Math.floor(((lane - 1) * (initial.length - 1)) / Math.max(1, lanes - 1));
+    initial.push(...initial.splice(0, shift));
+  }
   let best: Trial = { rows: [], bins: 0, footprint: Infinity },
     bestOrder = initial;
-  if (initial.length === 1 && problem.groups[0].count >= 4) {
+  if (!lane && initial.length === 1 && problem.groups[0].count >= 4) {
     const rowDeadline =
       Date.now() + Math.min(400, Math.max(0, (deadline - Date.now()) / 5));
     best = repeatedRows(problem, () => Date.now() >= rowDeadline);
   }
-  let seed = problem.seed >>> 0;
+  let seed = (problem.seed + Math.imul(lane, 2654435761)) >>> 0;
   const draw = (n: number) => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     return Math.floor((seed / 4294967296) * n);
   };
   for (let pass = 0; pass < 12 && !expired() && initial.length; pass++) {
+    // The order of a single family cannot change between passes. Its axis,
+    // pitch and rotation trials can be divided without a dependency barrier.
+    if (initial.length === 1 && pass % lanes !== lane) continue;
     const order =
       pass < 2 ? initial : pass < 4 ? [...initial].reverse() : [...bestOrder];
     if (pass >= 4 && order.length > 1) {

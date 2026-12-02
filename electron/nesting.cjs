@@ -1,4 +1,4 @@
-const { runNestingEngine } = require("../dist-electron/nesting.cjs");
+const { runNestingEngine, nestingCapacity } = require("../dist-electron/nesting.cjs");
 function registerNesting({ win, ipcMain, app }) {
   const active = new Map();
   const trusted = (e) =>
@@ -15,7 +15,11 @@ function registerNesting({ win, ipcMain, app }) {
   };
   win.webContents.on("render-process-gone", stopAll);
   win.once("closed", stopAll);
-  ipcMain.handle("wam:nest-engine", async (e, id, name, problem, deadline) => {
+  ipcMain.handle("wam:nest-capacity", e => {
+    if (!trusted(e)) throw Error("Invalid nesting request");
+    return nestingCapacity(app.getAppPath());
+  });
+  ipcMain.handle("wam:nest-engine", async (e, id, name, problem, deadline, workers) => {
     if (
       !trusted(e) ||
       typeof id !== "string" ||
@@ -43,6 +47,7 @@ function registerNesting({ win, ipcMain, app }) {
         problem,
         deadline,
         controller.signal,
+        workers,
       );
     } finally {
       group.delete(controller);

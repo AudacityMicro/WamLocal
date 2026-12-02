@@ -8,6 +8,7 @@ export interface NestingComparison {
   trials: {
     name: string;
     status: string;
+    workers?: number;
     placed?: number;
     sheets?: number;
     measure?: number;
@@ -32,6 +33,7 @@ export function NestingResults({ result }: { result: NestingComparison }) {
             <th>
               {area ? "Total bounding area" : `Total used ${result.objective}`}
             </th>
+            <th>Workers</th>
           </tr>
         </thead>
         <tbody>
@@ -56,6 +58,7 @@ export function NestingResults({ result }: { result: NestingComparison }) {
                   </td>
                 </>
               )}
+              <td>{t.workers ?? (t.status === "valid" ? 1 : "—")}</td>
             </tr>
           ))}
         </tbody>

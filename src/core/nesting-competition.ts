@@ -5,7 +5,13 @@ import {
   sheetProject,
   type Job,
 } from "./job";
-import { nestJobDetailed, type NestingProgress } from "./job-nesting";
+import type { NestingProgress } from "./job-nesting";
+import {
+  searchBaseline,
+  type RunBaseline,
+  type Workspace,
+  type Progress,
+} from "./nesting-baseline";
 import { id, type Part, type Project } from "./model";
 import { nestingFootprint, packSheet } from "./nesting";
 import { bounds } from "./geometry";
@@ -16,7 +22,6 @@ import {
   searchBudget,
   searchSettings,
 } from "./nesting-search";
-import { nestSheetDetailed } from "./sheet-nesting";
 
 export const engines = ["PackingSolver", "Sparrow", "OR-Tools"] as const;
 export type Engine = (typeof engines)[number];
@@ -35,7 +40,12 @@ export type Problem = {
     setKey?: string;
   }[];
 };
-export type EngineReply = { rows?: number[][]; error?: string };
+export type EngineReply = {
+  rows?: number[][];
+  alternatives?: number[][][];
+  error?: string;
+  workers?: number;
+};
 export type RunCandidate = (
   problem: Problem,
   deadline: number,
@@ -44,9 +54,8 @@ export type RunEngine = (
   name: Engine,
   problem: Problem,
   deadline: number,
+  workers?: number,
 ) => Promise<EngineReply>;
-type Workspace = Job | Project;
-type Progress = (progress: NestingProgress, checkpoint?: Workspace) => void;
 const isJob = (v: Workspace): v is Job => "sheets" in v;
 
 function prepare(value: Workspace, rotate: boolean, seed: number) {
@@ -364,6 +373,7 @@ export async function compete(
   run?: RunEngine,
   runScanline?: RunCandidate,
   runBeam?: RunCandidate,
+  runBaseline?: RunBaseline,
 ) {
   const start = Date.now(),
     cfg = searchSettings(value.nesting),
@@ -419,6 +429,7 @@ export async function compete(
             placed: 1,
             sheets: 1,
             measure: exact.metrics.measure,
+            workers: 1,
           },
         ],
       },
@@ -434,7 +445,11 @@ export async function compete(
               0,
             ) > 4000
           )
-            return { name, error: "Rectangle model exceeds search size" };
+            return {
+              name,
+              error: "Rectangle model exceeds search size",
+              workers: 0,
+            };
           try {
             return { name, ...(await run(name, setup.problem, deadline)) };
           } catch (error) {
@@ -457,20 +472,97 @@ export async function compete(
       })(),
     );
   }
-  const baseline = isJob(value)
-    ? (() => {
-        const { job, ...report } = nestJobDetailed(value, rotate, {
-          onProgress,
+  // Validation can accept another worker's result while the sheet search is
+  // still packing. Keep every emitted checkpoint at least as good as the last.
+  let checkpointScore: Score | undefined;
+  let live: NestingProgress = {
+    phase: "Comparing nesting methods",
+    placed: 0,
+    total: budget.copies,
+    sheets: 0,
+    pass: 0,
+    elapsedMs: 0,
+    budgetMs: budget.initialMs,
+    capMs: budget.capMs,
+    extensions: 0,
+  };
+  const publish = (
+    p: NestingProgress,
+    checkpoint?: Workspace,
+    metrics?: Score,
+  ) => {
+    if (!onProgress) return;
+    live = p;
+    if (checkpoint) {
+      const s = metrics ?? score(checkpoint);
+      if (!checkpointScore || compareScore(s, checkpointScore) <= 0) {
+        checkpointScore = s;
+        onProgress(
+          {
+            ...p,
+            placed: s.placed,
+            sheets: s.sheets,
+            elapsedMs: Date.now() - start,
+          },
+          checkpoint,
+        );
+        return;
+      }
+    }
+    onProgress({
+      ...p,
+      placed: checkpointScore?.placed ?? p.placed,
+      sheets: checkpointScore?.sheets ?? p.sheets,
+      elapsedMs: Date.now() - start,
+    });
+  };
+  const results = participants.map(async (task) => {
+    const { name, rows, alternatives, workers, error } = await task;
+    let layout: ReturnType<typeof candidate> | undefined;
+    let status = error ?? "No layout returned";
+    for (const proposal of [rows, ...(alternatives ?? [])]) {
+      if (!proposal?.length) continue;
+      try {
+        const trial = candidate(value, setup!, proposal);
+        if (!layout || compareScore(trial.metrics, layout.metrics) < 0)
+          layout = trial;
+      } catch (e) {
+        status = (e as Error).message;
+      }
+    }
+    if (layout) {
+      status = "valid";
+      if (
+        onProgress &&
+        (!checkpointScore || compareScore(layout.metrics, checkpointScore) < 0)
+      )
+        publish(
+          { ...live, phase: name + " improved the layout" },
+          { ...layout.value, nesting: { ...cfg, seed } },
+          layout.metrics,
+        );
+    }
+    return { name, layout, status, workers };
+  });
+  const reportProgress =
+    onProgress && (participants.length ? publish : onProgress);
+  const baseline = runBaseline
+    ? await runBaseline(value, rotate, seed, reportProgress).catch(() =>
+        searchBaseline(
+          value,
+          rotate,
           seed,
-        });
-        return { value: job, report };
-      })()
-    : nestSheetDetailed(value, rotate, onProgress, seed);
+          reportProgress,
+          start + budget.initialMs,
+        ),
+      )
+    : searchBaseline(value, rotate, seed, reportProgress);
   let best: Workspace = baseline.value,
     winner = baseline.report.method;
   const trials: {
     name: string;
     status: string;
+    workers?: number;
     placed?: number;
     sheets?: number;
     measure?: number;
@@ -483,23 +575,8 @@ export async function compete(
     placed: bestScore.placed,
     sheets: bestScore.sheets,
     measure: bestScore.measure,
+    workers: 1,
   });
-  const progress = (phase: string) =>
-    onProgress?.(
-      {
-        phase,
-        placed: bestScore.placed,
-        total: baseline.report.total,
-        sheets: bestScore.sheets,
-        pass: baseline.report.passes,
-        elapsedMs: Date.now() - start,
-        budgetMs: baseline.report.budgetMs,
-        capMs: budget.capMs,
-        extensions: baseline.report.extensions,
-      },
-      best,
-    );
-  if (participants.length) progress("Comparing nesting methods");
   // Fair, repeatable tie selection using the search seed, independent of worker
   // completion order. A fully retained input layout avoids needless movement.
   const tieOrder = [
@@ -511,43 +588,31 @@ export async function compete(
     const j = Math.floor((random / 0x100000000) * (i + 1));
     [tieOrder[i], tieOrder[j]] = [tieOrder[j], tieOrder[i]];
   }
-  // Process results as engines finish, so Stop and keep best includes validated challengers.
-  const pending = new Map(
-    participants.map((p, i) => [i, p.then((reply) => ({ i, reply }))]),
-  );
-  while (pending.size) {
-    const { i, reply } = await Promise.race(pending.values());
-    pending.delete(i);
-    try {
-      if (!("rows" in reply) || !reply.rows?.length)
-        throw Error(reply.error ?? "No layout returned");
-      const { value: trial, metrics: s } = candidate(value, setup!, reply.rows);
-      scores.set(reply.name, s);
-      trials.push({
-        name: reply.name,
-        status: "valid",
-        placed: s.placed,
-        sheets: s.sheets,
-        measure: s.measure,
-      });
-      const order = compareScore(s, bestScore);
-      if (
-        order < 0 ||
-        (order === 0 &&
-          winner !== "Existing layout" &&
-          tieOrder.indexOf(reply.name) < tieOrder.indexOf(winner))
-      ) {
-        best = { ...trial, nesting: baseline.value.nesting };
-        bestScore = s;
-        winner = reply.name;
-        progress(
-          order < 0
-            ? `${winner} improved the layout`
-            : `${winner} matched the best layout`,
-        );
-      }
-    } catch (e) {
-      trials.push({ name: reply.name, status: (e as Error).message });
+  for (const { name, status, workers, layout } of await Promise.all(results)) {
+    if (!layout) {
+      trials.push({ name, status, workers });
+      continue;
+    }
+    const s = layout.metrics;
+    scores.set(name, s);
+    trials.push({
+      name,
+      status,
+      workers,
+      placed: s.placed,
+      sheets: s.sheets,
+      measure: s.measure,
+    });
+    const order = compareScore(s, bestScore);
+    if (
+      order < 0 ||
+      (order === 0 &&
+        winner !== "Existing layout" &&
+        tieOrder.indexOf(name) < tieOrder.indexOf(winner))
+    ) {
+      best = { ...layout.value, nesting: baseline.value.nesting };
+      bestScore = s;
+      winner = name;
     }
   }
   const counts = new Map<string, number>();

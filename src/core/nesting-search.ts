@@ -97,9 +97,11 @@ export function searchBudget(value: Job | Project, rotate = true) {
 export function createSearchClock(
   budget: ReturnType<typeof searchBudget>,
   now = () => Date.now(),
+  deadline = Infinity,
 ) {
   const start = now();
-  let limit = budget.initialMs,
+  const ceiling = Math.min(budget.capMs, Math.max(0, deadline - start));
+  let limit = Math.min(budget.initialMs, ceiling),
     extensions = 0,
     lastExtendedAt = -1;
   return {
@@ -115,12 +117,12 @@ export function createSearchClock(
       if (
         !budget.automatic ||
         placed <= lastExtendedAt ||
-        limit >= budget.capMs ||
+        limit >= ceiling ||
         start + limit - now() > Math.max(1000, budget.initialMs * 0.15)
       )
         return false;
       limit = Math.min(
-        budget.capMs,
+        ceiling,
         limit + Math.max(2000, Math.min(15000, budget.initialMs * 0.5)),
       );
       extensions++;

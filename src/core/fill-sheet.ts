@@ -11,6 +11,7 @@ import {
   type RunCandidate,
 } from "./nesting-competition";
 import { searchSettings } from "./nesting-search";
+import type { RunBaseline } from "./nesting-baseline";
 
 export function canFillOneSheet(job: Job) {
   const count = job.parts.filter((part) => part.quantity > 0).length;
@@ -25,6 +26,7 @@ export async function fillOneSheet(
   run?: RunEngine,
   runScanline?: RunCandidate,
   runBeam?: RunCandidate,
+  runBaseline?: RunBaseline,
 ) {
   if (!canFillOneSheet(job))
     throw Error(
@@ -124,6 +126,7 @@ export async function fillOneSheet(
     run,
     runScanline,
     runBeam,
+    runBaseline,
   );
   const value = "sheets" in result.value ? applyLayout(result.value) : job;
   return {

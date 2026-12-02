@@ -2,6 +2,7 @@ import { it, expect, vi, beforeEach } from "vitest";
 import { newJob } from "../core/job";
 import { makePart, rectangle } from "../core/model";
 const { workers } = vi.hoisted(() => ({ workers: [] as any[] }));
+vi.mock("./nesting-cpu", () => ({sessionCpuPort:()=>undefined}));
 vi.mock("node:worker_threads", async () => {
   const { EventEmitter } = await import("node:events");
   return {
