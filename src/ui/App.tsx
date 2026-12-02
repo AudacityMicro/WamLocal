@@ -369,6 +369,7 @@ export default function App() {
     value: Job | Project;
   } | null>(null);
   const [nestingBusy, setNestingBusy] = useState(false);
+  const [fillSearch, setFillSearch] = useState(false);
   const nestingWorker = useRef<Worker | null>(null),
     jobRef = useRef(job);
   jobRef.current = job;
@@ -1276,13 +1277,14 @@ export default function App() {
           : "Search cancelled; current job kept",
       );
   }
-  function runNest(all = false, sheetId?: string) {
+  function runNest(all = false, sheetId?: string, fill = false) {
     if (nestingBusy) return;
+    const outputsJob = all || fill;
     const targetView: JobView = sheetId
       ? { kind: "sheet", id: sheetId }
       : activeView;
     const targetProject = sheetId ? viewProject(job, targetView) : project;
-    if (all ? !job.parts.length : !targetProject.parts.length)
+    if (outputsJob ? !job.parts.length : !targetProject.parts.length)
       return notify("Add parts first");
     if (!all && targetView.kind === "part")
       return notify("Open a sheet to nest placed copies");
@@ -1291,6 +1293,7 @@ export default function App() {
     nestingStarted.current = Date.now();
     setNestingTick(0);
     setNestingProgress(null);
+    setFillSearch(fill);
     setEngineReport(null);
     nestCheckpoint.current = null;
     setNestingBusy(true);
@@ -1326,7 +1329,7 @@ export default function App() {
           nestCheckpoint.current = {
             snapshot,
             view: viewAtStart,
-            all,
+            all: outputsJob,
             value: e.data.checkpoint,
           };
         return;
@@ -1335,14 +1338,23 @@ export default function App() {
       if (!e.data.ok) return notify(e.data.error);
       if (jobRef.current !== snapshot)
         return notify("Job changed during nesting; result was not applied");
-      if (all) {
+      const report = e.data.report;
+      if (fill && !report.placed)
+        return notify(
+          report.timedOut
+            ? "No parts placed within the nesting time limit"
+            : "No parts fit with the current nesting settings",
+        );
+      if (outputsJob) {
         editJob(e.data.value);
         setView({
           kind: "sheet",
           id:
-            e.data.value.sheets.find(
-              (s: Job["sheets"][number]) => s.placements.length,
-            )?.id ?? e.data.value.sheets[0].id,
+            (fill
+              ? sheetId
+              : e.data.value.sheets.find(
+                  (s: Job["sheets"][number]) => s.placements.length,
+                )?.id) ?? e.data.value.sheets[0].id,
         });
       } else {
         editJob(editView(snapshot, viewAtStart, e.data.value));
@@ -1350,8 +1362,7 @@ export default function App() {
       }
       setMode("job");
       setSelected(null);
-      const report = e.data.report,
-        remaining =
+      const remaining =
           report?.unplaced?.reduce(
             (n: number, p: { quantity: number }) => n + p.quantity,
             0,
@@ -1364,7 +1375,9 @@ export default function App() {
           objective: snapshot.nesting?.objective ?? "compact",
         });
       notify(
-        (remaining
+        (fill
+          ? `Filled ${snapshot.sheets.find(s => s.id === sheetId)?.name ?? "sheet"} with ${report.placed} copies`
+          : remaining
           ? `Kept ${report.placed} of ${report.total} copies; ${remaining} remain unplaced (${report.timedOut ? "time limit reached" : report.reason === "sheet-limit" ? "sheet limit reached" : "no better placement found"}).`
           : `Nesting complete: ${report?.placed ?? project.parts.length} copies placed`) +
           (report?.trials?.some((t: { name:string; status:string }) => t.name !== "Built-in" && t.status === "valid") ? ` · Best layout: ${report.winner}` : ""),
@@ -1375,9 +1388,9 @@ export default function App() {
       notify("Nesting worker failed; job was preserved");
     };
     worker.postMessage({
-      kind: all ? "job" : "sheet",
+      fillSheetId: fill ? sheetId : undefined,
       native: !!window.nestingEngines,
-      value: all ? job : { ...targetProject, nesting: job.nesting },
+      value: outputsJob ? job : { ...targetProject, nesting: job.nesting },
       rotate,
     });
   }
@@ -2096,9 +2109,8 @@ export default function App() {
                       {nestingProgress?.phase ?? "Preparing nesting search"}
                     </b>
                     <p>
-                      {nestingProgress?.placed ?? 0} /{" "}
-                      {nestingProgress?.total ??
-                        job.parts.reduce((n, p) => n + p.quantity, 0)}{" "}
+                      {nestingProgress?.placed ?? 0}{" "}
+                      {!fillSearch && `/ ${nestingProgress?.total ?? job.parts.reduce((n, p) => n + p.quantity, 0)} `}
                       copies placed · Pass {nestingProgress?.pass ?? 1}
                     </p>
                     <p>
@@ -2866,7 +2878,12 @@ export default function App() {
                 )}
                 nestingPanel={
                   <>
-                    <NestingSettings job={job} onChange={editJob} disabled={nestingBusy} />
+                    <NestingSettings
+                      job={job}
+                      onChange={editJob}
+                      disabled={nestingBusy || postingBusy}
+                      onFillSheet={() => runNest(false, activeSheet?.id ?? job.sheets[0].id, true)}
+                    />
                     {engineReport && <NestingResults result={engineReport} />}
                   </>
                 }

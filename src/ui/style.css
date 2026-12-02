@@ -1279,6 +1279,8 @@ section h3 {
 .nesting-controls-header {
   display: flex;
   justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
   margin-bottom: 12px;
 }
 .nesting-controls-header button {

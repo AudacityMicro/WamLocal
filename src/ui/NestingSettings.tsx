@@ -2,21 +2,24 @@ import { NumericInput } from "./NumericInput";
 import { SettingsScope } from "./SettingDefaults";
 import { useState, useRef, useEffect } from "react";
 import { createPortal } from "react-dom";
-import { Settings2, X } from "lucide-react";
+import { BoxSelect, Settings2, X } from "lucide-react";
 import type { Job } from "../core/job";
 import type { Project } from "../core/model";
 import { searchSettings, searchBudget } from "../core/nesting-search";
+import { canFillOneSheet } from "../core/fill-sheet";
 
 export function NestingSettings({
   job,
   onChange,
   project,
+  onFillSheet,
   scope = "job",
   disabled = false,
 }: {
   job: Job;
   onChange: (job: Job) => void;
   project?: Project;
+  onFillSheet?: () => void;
   scope?: "job" | "sheet";
   disabled?: boolean;
 }) {
@@ -91,6 +94,11 @@ export function NestingSettings({
     >
       <fieldset className="nesting-options" disabled={disabled}>
         <div className="nesting-controls-header">
+          {onFillSheet && canFillOneSheet(job) && (
+            <button type="button" onClick={onFillSheet}>
+              <BoxSelect size={14} /> Fill one sheet
+            </button>
+          )}
           <button
             type="button"
             aria-label="Nesting settings"

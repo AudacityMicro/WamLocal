@@ -3,6 +3,7 @@ import {
   type EngineReply,
   type RunEngine,
 } from "../core/nesting-competition";
+import { fillOneSheet } from "../core/fill-sheet";
 
 const pending = new Map<string, (result: EngineReply) => void>();
 const run: RunEngine = (name, problem, deadline) =>
@@ -19,12 +20,16 @@ self.onmessage = async (e) => {
   try {
     const progress = (progress: unknown, checkpoint?: unknown) =>
       self.postMessage({ type: "progress", progress, checkpoint });
-    const result = await compete(
-      e.data.value,
-      e.data.rotate,
-      progress,
-      e.data.native ? run : undefined,
-    );
+    const engine = e.data.native ? run : undefined;
+    const result = e.data.fillSheetId
+      ? await fillOneSheet(
+          e.data.value,
+          e.data.fillSheetId,
+          e.data.rotate,
+          progress,
+          engine,
+        )
+      : await compete(e.data.value, e.data.rotate, progress, engine);
     self.postMessage({ ok: true, ...result });
   } catch (error) {
     self.postMessage({ ok: false, error: (error as Error).message });

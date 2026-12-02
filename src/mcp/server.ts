@@ -398,18 +398,21 @@ server.tool(
 );
 server.tool(
   "nest_job",
-  "Nest requested quantities in material-compatible batches with adaptive or fixed time limits. Set settings.completeSets=true to keep equal copies of every quantity-positive part on each sheet; surplus quantities remain unplaced. Locked/preserved placements must already form complete sets. Saves the best validated layout, including partial results, and returns nestingResult with unplaced quantities and the stop reason. Locked placements remain fixed.",
+  "Nest requested quantities in material-compatible batches with adaptive or fixed time limits. Set settings.completeSets=true to keep equal copies of every quantity-positive part on each sheet; surplus quantities remain unplaced. Pass fillSheetId to maximize copies on that sheet and raise requested quantities as needed. Filling requires one quantity-positive part or complete sets. Locked/preserved placements must already form complete sets. Saves the best validated layout and returns nestingResult.",
   {
     file: fileSchema,
     rotate: z.boolean().optional(),
+    fillSheetId: z.string().min(1).optional(),
     settings: projectSchema.shape.nesting.optional(),
   },
-  async ({ file, rotate, settings }) =>
+  async ({ file, rotate, settings, fillSheetId }) =>
     serial(async () => {
       const original = await readSavedJob(file);
       const {value, report:nestingResult} = await nodeCompetition(
         settings ? { ...original, nesting: settings } : original,
         rotate,
+        undefined,
+        fillSheetId,
       );
       const saved = await saveJob(file, jobSchema.parse(value));
       return response({ ...saved, nestingResult });
