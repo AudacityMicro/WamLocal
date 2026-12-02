@@ -268,7 +268,7 @@ describe("SVGnest regression and process settings", () => {
     ];
     const result = packSheet(p);
     expect(result.unplaced).toHaveLength(0);
-    expect(result.provider).toMatch(/SVGnest/);
+    expect(["SVGnest", "Contour contact search"]).toContain(result.provider);
     expect(partsOverlap(result.parts[0], result.parts[1])).toBe(false);
     const footprints = result.parts.map((part) =>
       nestingFootprint(

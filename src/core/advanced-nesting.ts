@@ -103,11 +103,26 @@ export function advancedPack(
     { x: 0, y: project.stock.height },
   ];
   const edge = project.stock.margin - spacing;
-  const allowed = offset(project.stock.outline ?? outer, -edge).concat(
-    ...(project.stock.exclusions ?? []).map((p) => offset(p, edge)),
-  );
+  const irregularStock =
+    project.stock.outline || project.stock.exclusions?.length;
+  const allowed = irregularStock
+    ? offset(project.stock.outline ?? outer, -edge).concat(
+        ...(project.stock.exclusions ?? []).map((p) => offset(p, edge)),
+      )
+    : [];
   const locked = project.parts.filter((p) => p.locked),
     free = project.parts.filter((p) => !p.locked);
+  const contourIds = new Map<Part["contours"], number>();
+  const signatures = new Map<string, number>();
+  for (const p of project.parts) {
+    if (contourIds.has(p.contours)) continue;
+    const signature = JSON.stringify(
+      p.contours.map(({ points, closed, hole }) => ({ points, closed, hole })),
+    );
+    let id = signatures.get(signature);
+    if (id === undefined) signatures.set(signature, (id = signatures.size));
+    contourIds.set(p.contours, id);
+  }
   let allowHoles = cfg.insideHoles;
   if (allowHoles) {
     const holeDiagonal = Math.max(
@@ -126,7 +141,7 @@ export function advancedPack(
       Infinity,
       ...project.parts.map((p) => {
         const key = JSON.stringify([
-          p.contours,
+          contourIds.get(p.contours),
           p.scale,
           p.rotationPolicy,
           p.rotation,
@@ -150,22 +165,10 @@ export function advancedPack(
     );
     allowHoles = holeDiagonal > 0 && minimumSide <= holeDiagonal + 0.0002;
   }
-  const geometryKeys = new Map(
-    project.parts.map((p) => [
-      p.id,
-      JSON.stringify(
-        p.contours.map((c) => ({
-          points: c.points,
-          closed: c.closed,
-          hole: c.hole,
-        })),
-      ),
-    ]),
-  );
   const cache = new Map<string, Point[][]>();
   const footprints = (p: Part) => {
     const key = [
-      geometryKeys.get(p.id),
+      contourIds.get(p.contours),
       p.rotation,
       p.scale,
       clearance(p),
@@ -188,8 +191,6 @@ export function advancedPack(
     a.x + a.width > b.x + 1e-6 &&
     a.y < b.y + b.height - 1e-6 &&
     a.y + a.height > b.y + 1e-6;
-  const irregularStock =
-    project.stock.outline || project.stock.exclusions?.length;
   const insideRectangle = (b: ReturnType<typeof bounds>) =>
     b.x >= edge - 1e-5 &&
     b.y >= edge - 1e-5 &&
@@ -408,7 +409,7 @@ export function advancedPack(
   return {
     parts: best,
     unplaced: project.parts.filter((p) => !best.some((b) => b.id === p.id)),
-    provider: "SVGnest geometry / constrained multi-start search",
+    provider: free.length ? "Contour contact search" : "Existing layout",
     timedOut: Date.now() >= deadline,
   };
 }

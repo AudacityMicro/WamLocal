@@ -7,7 +7,8 @@ import {
 } from "./job";
 import { nestJobDetailed, type NestingProgress } from "./job-nesting";
 import { id, type Part, type Project } from "./model";
-import { packSheet } from "./nesting";
+import { nestingFootprint, packSheet } from "./nesting";
+import { bounds } from "./geometry";
 import {
   layoutMetrics,
   newSearchSeed,
@@ -51,7 +52,13 @@ const isJob = (v: Workspace): v is Job => "sheets" in v;
 function prepare(value: Workspace, rotate: boolean, seed: number) {
   const cfg = searchSettings(value.nesting);
   const template = isJob(value) ? value.sheets[0] : undefined;
-  const project = isJob(value) ? sheetProject(value, template!.id) : value;
+  // Preparation only needs sheet settings. Requested copies are expanded below.
+  const project = isJob(value)
+    ? sheetProject(
+        { ...value, sheets: [{ ...template!, placements: [] }] },
+        template!.id,
+      )
+    : value;
   const unsupported =
     project.stock.outline ||
     project.stock.exclusions?.length ||
@@ -242,37 +249,58 @@ function candidate(value: Workspace, setup: Prepared, rows: number[][]) {
   }
   const used = packed.filter((parts) => parts.length);
   if (!used.length) throw Error("No usable placements");
-  if (!isJob(value)) return { ...value, parts: used[0] };
+  const metrics = scoreParts(used, cfg.objective);
+  if (!isJob(value)) return { value: { ...value, parts: used[0] }, metrics };
   return {
-    ...value,
-    sheets: Array.from(
-      { length: Math.max(value.sheets.length, used.length) },
-      (_, i) => ({
-        ...(value.sheets[i] ?? {
-          ...value.sheets[0],
-          id: id(),
-          name: `Sheet ${i + 1}`,
+    metrics,
+    value: {
+      ...value,
+      sheets: Array.from(
+        { length: Math.max(value.sheets.length, used.length) },
+        (_, i) => ({
+          ...(value.sheets[i] ?? {
+            ...value.sheets[0],
+            id: id(),
+            name: `Sheet ${i + 1}`,
+          }),
+          placements: (used[i] ?? []).map((p) => ({
+            id: p.id,
+            partId: p.definitionId!,
+            x: p.x,
+            y: p.y,
+            rotation: p.rotation,
+            scale: p.scale,
+          })),
         }),
-        placements: (used[i] ?? []).map((p) => ({
-          id: p.id,
-          partId: p.definitionId!,
-          x: p.x,
-          y: p.y,
-          rotation: p.rotation,
-          scale: p.scale,
-        })),
-      }),
-    ),
+      ),
+    },
   };
 }
 
 function score(value: Workspace) {
-  const sheets = isJob(value)
-    ? value.sheets
-        .filter((s) => s.placements.length)
-        .map((s) => sheetProject(value, s.id).parts)
-    : [value.parts];
   const objective = searchSettings(value.nesting).objective;
+  if (!isJob(value)) return scoreParts([value.parts], objective);
+  const definitions = new Map(value.parts.map((p) => [p.id, p]));
+  const geometry = new Map<string, Part>();
+  const sheets = value.sheets.map((sheet) =>
+    sheet.placements.flatMap((placement) => {
+      const def = definitions.get(placement.partId)!;
+      if (!def.contours.length) return [];
+      let part = geometry.get(def.id);
+      if (!part) {
+        part = { ...def, contours: definitionContours(def) };
+        geometry.set(def.id, part);
+      }
+      return [{ ...part, ...placement }];
+    }),
+  );
+  return scoreParts(sheets, objective);
+}
+
+function scoreParts(
+  sheets: Part[][],
+  objective: ReturnType<typeof searchSettings>["objective"],
+) {
   const metrics = sheets.map((parts) => layoutMetrics(parts, objective));
   return {
     placed: sheets.reduce((n, ps) => n + ps.length, 0),
@@ -282,13 +310,53 @@ function score(value: Workspace) {
   };
 }
 type Score = ReturnType<typeof score>;
-function better(a: Score, b: Score) {
-  return a.placed !== b.placed
-    ? a.placed > b.placed
-    : a.sheets !== b.sheets
-      ? a.sheets < b.sheets
-      : a.footprint < b.footprint - 1e-6;
+function compareScore(a: Score, b: Score) {
+  return (
+    b.placed - a.placed ||
+    a.sheets - b.sheets ||
+    (Math.abs(a.footprint - b.footprint) <= 1e-6
+      ? 0
+      : a.footprint - b.footprint)
+  );
 }
+
+// For one unplaced part, translation cannot change the objective. A validated
+// pose attaining the minimum over every permitted angle proves optimality.
+function singlePartOptimum(job: Job, setup: Prepared) {
+  if (setup.copies.length !== 1 || job.sheets.some((s) => s.placements.length))
+    return;
+  const part = setup.copies[0],
+    angles = setup.problem.groups[0].angles;
+  if (
+    angles.length * part.contours.reduce((n, c) => n + c.points.length, 0) >
+    150_000
+  )
+    return;
+  let lowest = Infinity,
+    rotation = part.rotation;
+  const objective = searchSettings(job.nesting).objective;
+  for (const angle of angles) {
+    const { score } = layoutMetrics([{ ...part, rotation: angle }], objective);
+    if (score < lowest) {
+      lowest = score;
+      rotation = angle;
+    }
+  }
+  const b = bounds(
+    nestingFootprint(
+      { ...part, rotation },
+      processClearance(part, setup.project),
+    ),
+  );
+  if (b.width > setup.problem.width || b.height > setup.problem.height) return;
+  try {
+    return candidate(job, setup, [[0, 0, -b.x, -b.y, rotation]]);
+  } catch {
+    // Boundary rounding may rule out this pose. Run the full search.
+    return;
+  }
+}
+
 export async function compete(
   value: Workspace,
   rotateArg?: boolean,
@@ -314,6 +382,48 @@ export async function compete(
     (run || runScanline || runBeam) && cfg.method === "auto"
       ? prepare(value, rotate, seed)
       : undefined;
+  const exact =
+    setup && isJob(value) ? singlePartOptimum(value, setup) : undefined;
+  if (exact) {
+    const method = "Exact orientation search";
+    const layout = { ...exact.value, nesting: { ...cfg, seed } };
+    const elapsedMs = Date.now() - start;
+    const stats = {
+      placed: 1,
+      total: 1,
+      elapsedMs,
+      budgetMs: budget.initialMs,
+      capMs: budget.capMs,
+      extensions: 0,
+    };
+    onProgress?.(
+      { ...stats, phase: "Optimal orientation found", sheets: 1, pass: 1 },
+      layout,
+    );
+    return {
+      value: layout,
+      report: {
+        ...stats,
+        method,
+        winner: method,
+        bestMethods: [method],
+        seed,
+        passes: 1,
+        timedOut: false,
+        reason: "complete",
+        unplaced: [] as { partId?: string; name?: string; quantity: number }[],
+        trials: [
+          {
+            name: method,
+            status: "valid",
+            placed: 1,
+            sheets: 1,
+            measure: exact.metrics.measure,
+          },
+        ],
+      },
+    };
+  }
   const participants: Promise<EngineReply & { name: string }>[] =
     setup && run
       ? engines.map(async (name) => {
@@ -333,8 +443,8 @@ export async function compete(
         })
       : [];
   for (const [name, solve] of [
-    ["Wam Scanline", runScanline],
-    ["Wam Beam", runBeam],
+    ["Scanline", runScanline],
+    ["Beam", runBeam],
   ] as const) {
     if (!setup || !solve) continue;
     participants.push(
@@ -357,7 +467,7 @@ export async function compete(
       })()
     : nestSheetDetailed(value, rotate, onProgress, seed);
   let best: Workspace = baseline.value,
-    winner = "Built-in";
+    winner = baseline.report.method;
   const trials: {
     name: string;
     status: string;
@@ -365,9 +475,8 @@ export async function compete(
     sheets?: number;
     measure?: number;
   }[] = [];
-  if (!participants.length)
-    return { ...baseline, report: { ...baseline.report, winner, trials } };
   let bestScore = score(best);
+  const scores = new Map([[winner, bestScore]]);
   trials.push({
     name: winner,
     status: "valid",
@@ -390,7 +499,18 @@ export async function compete(
       },
       best,
     );
-  progress("Comparing nesting engines");
+  if (participants.length) progress("Comparing nesting methods");
+  // Fair, repeatable tie selection using the search seed, independent of worker
+  // completion order. A fully retained input layout avoids needless movement.
+  const tieOrder = [
+    ...new Set([winner, ...engines, "Scanline", "Beam"]),
+  ].sort();
+  let random = seed;
+  for (let i = tieOrder.length - 1; i > 0; i--) {
+    random = (Math.imul(random, 1664525) + 1013904223) >>> 0;
+    const j = Math.floor((random / 0x100000000) * (i + 1));
+    [tieOrder[i], tieOrder[j]] = [tieOrder[j], tieOrder[i]];
+  }
   // Process results as engines finish, so Stop and keep best includes validated challengers.
   const pending = new Map(
     participants.map((p, i) => [i, p.then((reply) => ({ i, reply }))]),
@@ -401,8 +521,8 @@ export async function compete(
     try {
       if (!("rows" in reply) || !reply.rows?.length)
         throw Error(reply.error ?? "No layout returned");
-      const trial = candidate(value, setup!, reply.rows);
-      const s = score(trial);
+      const { value: trial, metrics: s } = candidate(value, setup!, reply.rows);
+      scores.set(reply.name, s);
       trials.push({
         name: reply.name,
         status: "valid",
@@ -410,17 +530,44 @@ export async function compete(
         sheets: s.sheets,
         measure: s.measure,
       });
-      if (better(s, bestScore)) {
+      const order = compareScore(s, bestScore);
+      if (
+        order < 0 ||
+        (order === 0 &&
+          winner !== "Existing layout" &&
+          tieOrder.indexOf(reply.name) < tieOrder.indexOf(winner))
+      ) {
         best = { ...trial, nesting: baseline.value.nesting };
         bestScore = s;
         winner = reply.name;
-        progress(`${winner} improved the layout`);
+        progress(
+          order < 0
+            ? `${winner} improved the layout`
+            : `${winner} matched the best layout`,
+        );
       }
     } catch (e) {
       trials.push({ name: reply.name, status: (e as Error).message });
     }
   }
   const counts = new Map<string, number>();
+  trials.sort((a, b) => {
+    const left = scores.get(a.name),
+      right = scores.get(b.name);
+    const order =
+      left && right
+        ? compareScore(left, right)
+        : Number(!!right) - Number(!!left);
+    return order || a.name.localeCompare(b.name);
+  });
+  const bestMethods = bestScore.placed
+    ? trials
+        .filter((t) => {
+          const s = scores.get(t.name);
+          return s && compareScore(s, bestScore) === 0;
+        })
+        .map((t) => t.name)
+    : [];
   if (isJob(best))
     for (const s of best.sheets)
       for (const p of s.placements)
@@ -443,6 +590,8 @@ export async function compete(
           : baseline.report.reason,
       elapsedMs: Date.now() - start,
       winner,
+      method: winner,
+      bestMethods,
       trials,
     },
   };

@@ -35,6 +35,7 @@ export function nestSheetDetailed(
   if (cfg.completeSets && !balanced(project.parts))
     throw Error("This sheet does not contain complete sets. Use Nest job to balance copies across sheets.");
   let best: Project = { ...project, parts: [] },
+    method = "No placement",
     bestScore = Infinity,
     improvement = 0,
     pass = 0,
@@ -46,6 +47,7 @@ export function nestSheetDetailed(
       0,
     );
     best = project;
+    if (project.parts.length) method = "Existing layout";
     bestScore = layoutScore(best.parts, cfg.objective);
   } catch {}
   const emit = (phase: string) =>
@@ -76,10 +78,11 @@ export function nestSheetDetailed(
       Math.min(clock.remaining(), Math.max(1000, budget.initialMs / passes)),
     );
     const score = layoutScore(packed.parts, cfg.objective);
+    if (!best.parts.length) method = packed.provider;
     if (cfg.completeSets && !balanced(packed.parts)) continue;
     if (
       packed.parts.length > best.parts.length ||
-      (packed.parts.length === best.parts.length && score < bestScore)
+      (packed.parts.length === best.parts.length && score < bestScore - 1e-6)
     ) {
       best = {
         ...project,
@@ -88,6 +91,7 @@ export function nestSheetDetailed(
         ),
       };
       bestScore = score;
+      method = packed.provider;
       stalls = 0;
       clock.extendOnProgress(++improvement);
       emit("Best sheet layout improved");
@@ -101,6 +105,7 @@ export function nestSheetDetailed(
   return {
     value: best,
     report: {
+      method,
       placed: best.parts.length,
       total: project.parts.length,
       unplaced: [{ quantity: project.parts.length - best.parts.length }],

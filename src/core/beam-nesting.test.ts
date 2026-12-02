@@ -176,7 +176,7 @@ it("can shift both axes to pair rounded CAM clearance outlines inside a tight sh
   );
   expect(report.trials).toContainEqual(
     expect.objectContaining({
-      name: "Wam Beam",
+      name: "Beam",
       status: "valid",
       placed: 6,
       sheets: 3,
@@ -209,7 +209,7 @@ it("enters Beam and Scanline into the same fill-sheet competition and validates 
     async (p, d) => solveScanline(p, d),
     async (p, d) => solveBeam(p, d),
   );
-  for (const name of ["Wam Beam", "Wam Scanline"])
+  for (const name of ["Beam", "Scanline"])
     expect(report.trials).toContainEqual(
       expect.objectContaining({ name, status: "valid", placed: 12, sheets: 1 }),
     );

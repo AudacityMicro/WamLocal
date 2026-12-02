@@ -198,20 +198,42 @@ export function packSheet(
   )
     return advancedPack(project, allowRotation, budgetMs);
   if (!project.parts.length)
-    return { parts: [], unplaced: [], provider: "SVGnest", timedOut: false };
+    return {
+      parts: [],
+      unplaced: [],
+      provider: "No placement",
+      timedOut: false,
+    };
   const deadline = Date.now() + budgetMs;
-  const clearance = (p: Part) => processClearance(p, project);
+  const clearances = new Map(
+    project.parts.map((p) => [p.id, processClearance(p, project)]),
+  );
+  // Pose translations do not affect an outline at the origin. Scope the cache
+  // to this call so edits to contours or process settings always take effect.
+  const outlines = new Map<Part["contours"], Map<string, Path>>();
+  const footprint = (p: Part) => {
+    let variants = outlines.get(p.contours);
+    if (!variants) outlines.set(p.contours, (variants = new Map()));
+    const clearance = clearances.get(p.id)!;
+    const key = p.rotation + "/" + p.scale + "/" + clearance;
+    let path = variants.get(key);
+    if (!path) {
+      path = nestingFootprint(p, clearance);
+      variants.set(key, path);
+    }
+    return path;
+  };
   const edge = project.stock.margin - project.stock.spacing / 2;
   const width = project.stock.width - 2 * edge,
     height = project.stock.height - 2 * edge;
   if (width <= 0 || height <= 0) throw Error("Margins leave no usable stock");
   const shapes = orderParts(project.parts, cfg.order).map((p) => ({
     p,
-    polygon: nestingFootprint(p, clearance(p)),
+    polygon: footprint(p),
   }));
   const valid = (parts: Part[]) => {
     const footprints = parts.map((p) =>
-      nestingFootprint(p, clearance(p)).map((v) => ({
+      footprint(p).map((v) => ({
         x: v.x + p.x,
         y: v.y + p.y,
       })),
@@ -239,6 +261,7 @@ export function packSheet(
   };
   // Fast initial candidate; SVGnest handles actual-outline placement below.
   let best: Part[] = [];
+  let provider = "MaxRects";
   // The greedy mixed-rotation choice can fill a long row and strand space
   // needed by a second row. Compare uniform orientations before accepting it.
   for (const orientation of allowRotation ? [null, 0, 90] : [0]) {
@@ -258,32 +281,30 @@ export function packSheet(
     for (const bin of packer.bins.filter(
       (b) => !b.rects.some((r) => r.oversized),
     )) {
+      const rects = new Map(bin.rects.map((r) => [r.data, r]));
       const parts = shapes
-        .filter((s) => bin.rects.some((r) => r.data === s.p.id))
+        .filter((s) => rects.has(s.p.id))
         .map((s) => {
-          const r = bin.rects.find((r) => r.data === s.p.id)!;
+          const r = rects.get(s.p.id)!;
           const p = {
             ...s.p,
             rotation: s.p.rotation + (orientation ?? (r.rot ? 90 : 0)),
           };
-          const b = bounds(nestingFootprint(p, clearance(p)));
+          const b = bounds(footprint(p));
           return { ...p, x: r.x + edge - b.x, y: r.y + edge - b.y };
         });
       if (
-        valid(parts) &&
         (parts.length > best.length ||
           (parts.length === best.length &&
             layoutScore(parts, cfg.objective) <
-              layoutScore(best, cfg.objective)))
+              layoutScore(best, cfg.objective) - 1e-6)) &&
+        valid(parts)
       )
         best = parts;
     }
   }
   const occupiedRatio =
-    best.reduce(
-      (n, p) => n + Math.abs(area(nestingFootprint(p, clearance(p)))),
-      0,
-    ) /
+    best.reduce((n, p) => n + Math.abs(area(footprint(p))), 0) /
     (width * height);
   if (
     (best.length === project.parts.length &&
@@ -296,7 +317,7 @@ export function packSheet(
     return {
       parts: best,
       unplaced: project.parts.filter((p) => !best.some((b) => b.id === p.id)),
-      provider: "MaxRects + outline verification",
+      provider,
       timedOut: false,
     };
   // Clipper's MinkowskiSum materializes a quadrilateral for every edge pair
@@ -319,14 +340,14 @@ export function packSheet(
       advanced.parts.length > best.length ||
       (advanced.parts.length === best.length &&
         layoutScore(advanced.parts, cfg.objective) <
-          layoutScore(best, cfg.objective))
+          layoutScore(best, cfg.objective) - 1e-6)
     )
       return advanced;
     return {
       ...advanced,
       parts: best,
       unplaced: project.parts.filter((p) => !best.some((b) => b.id === p.id)),
-      provider: "MaxRects orientation trials + outline verification",
+      provider,
     };
   }
   const bin = [
@@ -425,16 +446,18 @@ export function packSheet(
       (parts.length > best.length ||
         (parts.length === best.length &&
           layoutScore(parts, cfg.objective) <
-            layoutScore(best, cfg.objective))) &&
+            layoutScore(best, cfg.objective) - 1e-6)) &&
       valid(parts)
-    )
+    ) {
       best = parts;
+      provider = "SVGnest";
+    }
     if (best.length === project.parts.length && !cfg.optimize) break;
   }
   return {
     parts: best,
     unplaced: project.parts.filter((p) => !best.some((b) => b.id === p.id)),
-    provider: "SVGnest placement worker + Clipper NFP",
+    provider,
     timedOut: Date.now() >= deadline,
   };
 }

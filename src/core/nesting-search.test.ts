@@ -9,8 +9,38 @@ import {
 import { readJob, jobSchema, placedCount } from "./job";
 import { nestJobDetailed } from "./job-nesting";
 import { packSheet, partsOverlap } from "./nesting";
-import { searchBudget, createSearchClock, orderParts } from "./nesting-search";
+import {
+  searchBudget,
+  createSearchClock,
+  orderParts,
+  layoutMetrics,
+} from "./nesting-search";
+import { bounds, transformed } from "./geometry";
 import { nestSheetDetailed } from "./sheet-nesting";
+
+it("scores repeated geometry at its actual rotation, scale and translation", () => {
+  const part = makePart("Test profile", [rectangle(17, 8), circle(2)]);
+  const parts = [
+    { ...part, x: -41, y: 8, rotation: 37, scale: 0.75 },
+    { ...part, x: 12, y: 66, rotation: 37, scale: 0.75 },
+    { ...part, x: 5, y: -13, rotation: 93, scale: 2.5 },
+  ];
+  const b = bounds(
+    parts.flatMap((p) => transformed(p).flatMap((c) => c.points)),
+  );
+  expect(layoutMetrics(parts, "width")).toEqual({
+    measure: b.width,
+    score: b.width * 10000 + b.height,
+  });
+  expect(layoutMetrics(parts, "height")).toEqual({
+    measure: b.height,
+    score: b.height * 10000 + b.width,
+  });
+  expect(layoutMetrics(parts, "compact")).toEqual({
+    measure: b.width * b.height,
+    score: b.width * b.height,
+  });
+});
 
 function batch(quantity = 10) {
   const p = newProject();

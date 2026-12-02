@@ -131,6 +131,7 @@ function firstGap(
     let next = x;
     for (let i = 0; i < p.bands.length; i++) {
       const fixed = board[band + i];
+      if (!fixed.length) continue;
       let first = 0;
       for (const [a, b] of p.bands[i]) {
         // Both interval lists are sorted. Once a fixed span is left of the
@@ -142,6 +143,9 @@ function firstGap(
           k++
         ) {
           next = Math.max(next, fixed[k][1] - a);
+          // Every position from x to next is already ruled out. No later band
+          // can reopen that interval if it reaches beyond the sheet edge.
+          if (next + p.width > limit + EPS) return Infinity;
         }
       }
     }
@@ -256,6 +260,12 @@ function packPass(
             Math.max(usedH, y + p.height),
           );
           if (best && minScore > best.rank + EPS) break;
+          if (
+            best &&
+            minScore >= best.rank - EPS &&
+            (band > best.band || (band === best.band && best.x === 0))
+          )
+            break;
           const x = firstGap(board, p, band, width, expired);
           if (!Number.isFinite(x)) continue;
           const rank = placementScore(

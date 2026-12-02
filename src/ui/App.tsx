@@ -1339,6 +1339,14 @@ export default function App() {
       if (jobRef.current !== snapshot)
         return notify("Job changed during nesting; result was not applied");
       const report = e.data.report;
+      if (report?.trials?.length)
+        setEngineReport({
+          scope: all && !fill ? "job" : snapshot.sheets.find(s => s.id === (sheetId ?? viewAtStart.id))?.name ?? "sheet",
+          winner: report.winner,
+          bestMethods: report.bestMethods,
+          trials: report.trials,
+          objective: snapshot.nesting?.objective ?? "compact",
+        });
       if (fill && !report.placed)
         return notify(
           report.timedOut
@@ -1367,20 +1375,13 @@ export default function App() {
             (n: number, p: { quantity: number }) => n + p.quantity,
             0,
           ) ?? 0;
-      if (report?.trials?.length)
-        setEngineReport({
-          scope: all ? "job" : snapshot.sheets.find(s => s.id === viewAtStart.id)?.name ?? "sheet",
-          winner: report.winner,
-          trials: report.trials,
-          objective: snapshot.nesting?.objective ?? "compact",
-        });
       notify(
         (fill
           ? `Filled ${snapshot.sheets.find(s => s.id === sheetId)?.name ?? "sheet"} with ${report.placed} copies`
           : remaining
           ? `Kept ${report.placed} of ${report.total} copies; ${remaining} remain unplaced (${report.timedOut ? "time limit reached" : report.reason === "sheet-limit" ? "sheet limit reached" : "no better placement found"}).`
           : `Nesting complete: ${report?.placed ?? project.parts.length} copies placed`) +
-          (report?.trials?.some((t: { name:string; status:string }) => t.name !== "Built-in" && t.status === "valid") ? ` · Best layout: ${report.winner}` : ""),
+          (report?.bestMethods?.length ? ` · ${report.winner}${report.bestMethods.length > 1 ? " (tied)" : ""}` : ""),
       );
     };
     worker.onerror = () => {

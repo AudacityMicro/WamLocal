@@ -236,7 +236,7 @@ it("races the baseline with actual kerf, clearance and grain constraints and no 
   );
   expect(result.report.trials).toContainEqual(
     expect.objectContaining({
-      name: "Wam Scanline",
+      name: "Scanline",
       status: "valid",
       placed: 6,
       sheets: 3,
