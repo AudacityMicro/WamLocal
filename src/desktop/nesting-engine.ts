@@ -26,10 +26,10 @@ export function runNestingEngine(
   if (remaining <= 0 || signal?.aborted)
     return Promise.resolve({ error: "Time limit or cancellation" });
   const copies = problem.groups.reduce((sum, group) => sum + group.count, 0);
-  // Leave cores for Electron, SVGnest and PackingSolver while the engines race.
+  // Reserve capacity for the UI, built-in search, Beam, Scanline and PackingSolver.
   const workers =
     copies >= 12 && remaining >= 3000
-      ? Math.max(1, Math.min(3, Math.floor((availableParallelism() - 3) / 2)))
+      ? Math.max(1, Math.min(3, Math.floor((availableParallelism() - 5) / 2)))
       : 1;
   return new Promise((resolve) => {
     const child = spawn(binary, [], {

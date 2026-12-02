@@ -1,6 +1,6 @@
-# Research behind Wam Scanline
+# Research behind Wam Local’s nesting engines
 
-Wam Scanline is a first-party TypeScript solver for finite rectangular waterjet sheets. Most irregular nesting papers minimize the length of a single strip. A waterjet job can have several finite sheets, with requested quantities, cutting clearances and optional complete sets. Two layouts of the same strip length can require different numbers of sheets. Wam Local compares actual placements by copies placed, occupied sheets and then the job's footprint objective.
+Wam Scanline and Wam Beam are independent TypeScript solvers for finite rectangular waterjet sheets. Most irregular nesting papers minimize the length of a single strip. A waterjet job can have several finite sheets, with requested quantities, cutting clearances and optional complete sets. Two layouts of the same strip length can require different numbers of sheets. Wam Local compares actual placements by copies placed, occupied sheets and then the job's footprint objective.
 
 ## Geometry and placement
 
@@ -15,7 +15,7 @@ Wam Scanline is a first-party TypeScript solver for finite rectangular waterjet 
 
 7. **Gomes and Oliveira, “A 2-exchange heuristic for nesting problems.”** Exchanging two entries in the placement sequence changes the layout constructed by the same placement rule. We exchange two part families in the best ordering found so far, using the run seed to select them. [Paper](https://www.sciencedirect.com/science/article/abs/pii/S0377221702001303)
 8. **Song and Bennell, “Column generation and sequential heuristic procedure for solving an irregular shape cutting stock problem.”** A feasible cutting pattern can serve repeated demand across multiple sheets. Scanline replays a completed pattern while there are enough copies of every member, then searches the remainder. The paper solves a separate optimization problem to select pattern multiplicities. [Paper](https://eprints.soton.ac.uk/352258/1/Song%26Bennell_JORS_final.pdf)
-9. **Bennell and Song, “A beam search implementation for the irregular shape packing problem.”** Keeping several partial sequences can rescue a promising ordering that initially scores poorly. We considered beam search for mixed jobs. The current solver bounds memory by exploring one ordering per pass and retaining the best result. [Paper](https://doi.org/10.1007/s10732-008-9095-x)
+9. **Bennell and Song, “A beam search implementation for the irregular shape packing problem.”** Keeping several partial sequences can rescue a promising ordering that initially scores poorly. Wam Beam explores competing placements at each depth. Scanline explores one ordering per pass. [Paper](https://doi.org/10.1007/s10732-008-9095-x)
 
 ## Alternatives and validation
 
@@ -24,13 +24,23 @@ Wam Scanline is a first-party TypeScript solver for finite rectangular waterjet 
 12. **Gardeyn, Wauters and Vanden Berghe, “Decoupling Geometry from Optimization in 2D Irregular Cutting and Packing Problems.”** An independent collision engine lets new search strategies share a feasibility contract. Our solver proposes placements to the existing Wam Local validator, which reconstructs the original parts and checks permitted rotations, stock boundaries and CAM spacing before ranking a result. [Paper](https://arxiv.org/abs/2508.08341)
 13. **Nye, “Stamping strip layout for optimal raw material utilization.”** Repeating the same blank gives orientation and pitch an outsized influence on yield. Our finite-sheet adaptation tests alternating row offsets, calculates a safe distance between facing outlines and counts the copies that survive both sheet edges. This is a bounded pattern search. Nye's exact result concerns a different strip problem. [Paper](https://doi.org/10.1016/S0278-6125(01)80003-0)
 
-## Implementation and scope
+## Wam Scanline
 
 Each pass tries allowed orientations at a different band pitch or sweep direction. At a given band a collision rules out a continuous range of translations. The solver jumps over that range, so it can find free space behind an already placed outline. For complete sets it commits a round only after every included definition has a placement on that sheet. It remembers the best trial when the time budget expires.
 
 For four or more identical copies the solver also tests straight and staggered rows. It calculates the row separation in physical units from the facing outlines of neighboring parts. Repeating a staggered pattern also requires clearance between every second row. This search shares the same time budget as the general placement search.
 
-Automatic nesting starts Scanline in a separate worker on eligible jobs, alongside the existing solvers. The challenger uses identical rectangular stock, with a limit of 2,000 requested copies and a boundary-vertex budget. Locked placements, preserved layouts and shaped stock use the existing constrained search. Very fine angle settings are sampled across passes. A feature can be narrower than a band, so the conservative representation can miss a valid tight fit. Comparing independently validated candidates lets another solver win those cases.
+Very fine angle settings are sampled across passes. A feature can be narrower than a band, so the conservative representation can miss a valid tight fit.
+
+## Wam Beam
+
+An early rotation can leave a gap the next part cannot use. Wam Beam keeps several partial layouts at the same copy count and expands different choices for the next part and orientation. It starts with a greedy pass and then keeps up to 2, 6 and 16 alternatives in successive passes under one deadline. Branches that leave the same free rectangles and the same remaining quantities share one slot. This adapts Bennell and Song’s search over placement order to finite sheets. [Beam-search paper](https://doi.org/10.1007/s10732-008-9095-x)
+
+For repeated parts, Beam also tries two copies as a block. It rotates the clearance outlines to allowed angles, projects them onto 16 directions and slides them into contact along a separating line. The pair earns a place in the search when its enclosing rectangle saves space. Other parts can use the free rectangles around the block. This deliberately reserves internal openings and concavities, which can make Scanline a better candidate for those jobs. Elkeran’s pairwise clustering work motivated the pair construction. [Pairwise-clustering paper](https://doi.org/10.1016/j.ejor.2013.06.020)
+
+Beam fills the current sheet, repeats a pattern while demand supports every member and searches the remaining copies. In multi-part complete-set mode, each branch places one member of each included definition per round and only completed rounds are eligible results.
+
+**Automatic** starts Beam and Scanline in separate workers on eligible jobs. Both use identical rectangular stock, up to 2,000 requested copies and a boundary-vertex budget. Locked placements, preserved layouts and shaped stock use the existing constrained search. Wam Local checks each proposal against the original geometry before it can win.
 
 ## Repeating a comparison
 

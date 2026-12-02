@@ -15,7 +15,7 @@
     "test": "vitest run",
     "mcp": "tsx src/mcp/server.ts",
     "package": "npm run prepare:nesting && npm run build && electron-builder --win nsis --x64 --arm64 --ia32 --publish never",
-    "build:mcp": "esbuild src/mcp/server.ts src/mcp/nesting-worker.ts src/mcp/scanline-worker.mjs --bundle --platform=node --format=esm --packages=external --outdir=dist-mcp --out-extension:.js=.mjs",
+    "build:mcp": "esbuild src/mcp/server.ts src/mcp/nesting-worker.ts src/mcp/local-nesting-worker.mjs --bundle --platform=node --format=esm --packages=external --outdir=dist-mcp --out-extension:.js=.mjs",
     "verify:ui": "node scripts/verify-ui.mjs",
     "verify:nesting": "tsx scripts/verify-nesting.ts",
     "verify:mcp": "node scripts/verify-mcp.mjs",

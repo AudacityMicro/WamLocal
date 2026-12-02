@@ -35,7 +35,7 @@ export type Problem = {
   }[];
 };
 export type EngineReply = { rows?: number[][]; error?: string };
-export type RunScanline = (
+export type RunCandidate = (
   problem: Problem,
   deadline: number,
 ) => Promise<EngineReply>;
@@ -294,7 +294,8 @@ export async function compete(
   rotateArg?: boolean,
   onProgress?: Progress,
   run?: RunEngine,
-  runScanline?: RunScanline,
+  runScanline?: RunCandidate,
+  runBeam?: RunCandidate,
 ) {
   const start = Date.now(),
     cfg = searchSettings(value.nesting),
@@ -310,7 +311,7 @@ export async function compete(
     );
   const seed = newSearchSeed();
   const setup =
-    (run || runScanline) && cfg.method === "auto"
+    (run || runScanline || runBeam) && cfg.method === "auto"
       ? prepare(value, rotate, seed)
       : undefined;
   const participants: Promise<EngineReply & { name: string }>[] =
@@ -331,12 +332,15 @@ export async function compete(
           }
         })
       : [];
-  if (setup && runScanline) {
+  for (const [name, solve] of [
+    ["Wam Scanline", runScanline],
+    ["Wam Beam", runBeam],
+  ] as const) {
+    if (!setup || !solve) continue;
     participants.push(
       (async () => {
-        const name = "Wam Scanline";
         try {
-          return { name, ...(await runScanline(setup.problem, deadline)) };
+          return { name, ...(await solve(setup.problem, deadline)) };
         } catch (error) {
           return { name, error: String(error) };
         }

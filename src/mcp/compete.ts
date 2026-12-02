@@ -5,7 +5,7 @@ import path from "node:path";
 import {
   compete,
   type RunEngine,
-  type RunScanline,
+  type RunCandidate,
 } from "../core/nesting-competition";
 import { fillOneSheet } from "../core/fill-sheet";
 import { runNestingEngine } from "../desktop/nesting-engine";
@@ -22,19 +22,35 @@ export function nodeCompetition(
   );
   const run: RunEngine = (name, problem, deadline) =>
     runNestingEngine(root, name, problem, deadline);
-  const runScanline: RunScanline = (problem, deadline) =>
-    new Promise((resolve) => {
-      const worker = new Worker(
-        path.join(here, "scanline-worker.mjs"),
-        { workerData: { problem, deadline } },
-      );
-      worker.once("message", resolve);
-      worker.once("error", (error) => resolve({ error: error.message }));
-      worker.once("exit", () =>
-        resolve({ error: "Scanline worker exited without a layout" }),
-      );
-    });
+  const local =
+    (solver: "scanline" | "beam"): RunCandidate =>
+    (problem, deadline) =>
+      new Promise((resolve) => {
+        const worker = new Worker(path.join(here, "local-nesting-worker.mjs"), {
+          workerData: { solver, problem, deadline },
+        });
+        worker.once("message", resolve);
+        worker.once("error", (error) => resolve({ error: error.message }));
+        worker.once("exit", () =>
+          resolve({ error: "Nesting worker exited without a layout" }),
+        );
+      });
   if (fillSheetId && "sheets" in value)
-    return fillOneSheet(value, fillSheetId, rotate, progress, run, runScanline);
-  return compete(value, rotate, progress, run, runScanline);
+    return fillOneSheet(
+      value,
+      fillSheetId,
+      rotate,
+      progress,
+      run,
+      local("scanline"),
+      local("beam"),
+    );
+  return compete(
+    value,
+    rotate,
+    progress,
+    run,
+    local("scanline"),
+    local("beam"),
+  );
 }
