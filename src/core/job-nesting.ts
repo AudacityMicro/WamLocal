@@ -6,7 +6,7 @@ import {
   type Job,
   type Sheet,
 } from "./job";
-import { packSheet } from "./nesting";
+import { packSheet, type NestingResult } from "./nesting";
 import { bounds } from "./geometry";
 import {
   searchSettings,
@@ -57,7 +57,10 @@ export function nestJobDetailed(
 ): JobNestingReport {
   job = {
     ...job,
-    nesting: { ...searchSettings(job.nesting), seed: options.seed ?? newSearchSeed() },
+    nesting: {
+      ...searchSettings(job.nesting),
+      seed: options.seed ?? newSearchSeed(),
+    },
   };
   const cfg = searchSettings(job.nesting);
   if (job.parts.reduce((n, p) => n + p.quantity, 0) > 20000)
@@ -272,6 +275,66 @@ export function nestJobDetailed(
       coverage = 0;
     const attempted = new Map<string, Set<string>>();
     const signature = (e: Placement) => `${e.partId}|${e.scale}|${e.rotation}`;
+    const layouts = new Map<
+      string,
+      { index: number; x: number; y: number; rotation: number }[]
+    >();
+    const packBatch = (
+      project: Project,
+      slice: number,
+    ): Pick<NestingResult, "parts" | "timedOut"> => {
+      // Equivalent batches on rectangular sheets have the same geometry and search order.
+      // Store poses by input index so the layout can be reused with different placement IDs.
+      if (
+        project.parts.length > 128 ||
+        project.stock.outline ||
+        project.stock.exclusions?.length
+      )
+        return packSheet(project, rotate, slice);
+      const key = JSON.stringify([
+        project.stock.width,
+        project.stock.height,
+        project.stock.margin,
+        project.stock.spacing,
+        project.bedOffset,
+        project.material,
+        project.parts.map((p) => [
+          p.definitionId,
+          p.scale,
+          p.rotation,
+          p.locked,
+          p.x,
+          p.y,
+        ]),
+      ]);
+      const cached = layouts.get(key);
+      if (cached)
+        return {
+          parts: cached.map(({ index, x, y, rotation }) => ({
+            ...project.parts[index],
+            x,
+            y,
+            rotation,
+          })),
+          timedOut: false,
+        };
+      const result = packSheet(project, rotate, slice);
+      if (!result.timedOut && layouts.size < 128) {
+        const indices = new Map(
+          project.parts.map((part, index) => [part.id, index]),
+        );
+        layouts.set(
+          key,
+          result.parts.map(({ id, x, y, rotation }) => ({
+            index: indices.get(id)!,
+            x,
+            y,
+            rotation,
+          })),
+        );
+      }
+      return result;
+    };
     const compatible = (e: Placement, s: Sheet) =>
       materialsCompatible(
         materials.get(definitions.get(e.partId)!.materialId),
@@ -390,7 +453,7 @@ export function nestJobDetailed(
         order: pass === 1 ? cfg.order : "input",
         seed: cfg.seed + pass,
       };
-      let packed = packSheet(trial, rotate, slice);
+      let packed = packBatch(trial, slice);
       lastTimedOut = packed.timedOut;
       if (!lastTimedOut && !cfg.completeSets)
         for (const key of lastBatch) tried.add(key);
@@ -413,12 +476,11 @@ export function nestJobDetailed(
           const oneSet = setPartIds.map((partId) =>
             batch.find((p) => p.partId === partId)!,
           );
-          packed = packSheet(
+          packed = packBatch(
             {
               ...trial,
               parts: [...fixed, ...oneSet.map((e) => instances.get(e.id)!)],
             },
-            rotate,
             Math.min(slice, clock.remaining()),
           );
           lastTimedOut = packed.timedOut;

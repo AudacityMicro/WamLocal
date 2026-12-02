@@ -359,8 +359,10 @@ export function packSheet(
       p.rotation = rotation;
       return p;
     });
+    const rotated = paths.map((p) => rotatePolygon(p, p.rotation) as Path);
+    const signatures = rotated.map(shapeId);
     for (let i = 0; i < paths.length; i++) {
-      const b = rotatePolygon(paths[i], paths[i].rotation) as Path,
+      const b = rotated[i],
         bb = bounds(b);
       const left = edge - bb.x,
         right = project.stock.width - edge - bb.x - bb.width,
@@ -376,9 +378,8 @@ export function packSheet(
         right < left - 1e-7 || bottom < top - 1e-7 ? [] : [inside];
       for (let j = 0; j < i; j++) {
         if (Date.now() > deadline) break;
-        const a = rotatePolygon(paths[j], paths[j].rotation) as Path,
-          signature = shapeId(a) + "|" + shapeId(b);
-        if (!memo.has(signature)) memo.set(signature, minkowski(a, b));
+        const signature = signatures[j] + "|" + signatures[i];
+        if (!memo.has(signature)) memo.set(signature, minkowski(rotated[j], b));
         cache[
           key(
             paths[j].id,

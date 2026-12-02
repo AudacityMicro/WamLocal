@@ -13,7 +13,7 @@ def box(points, angle):
     return min(xs), min(ys), max(xs), max(ys)
 
 
-def packing_solver(problem, seconds):
+def packing_solver(problem, seconds, _workers):
     import packingsolver.irregular as ps
 
     builder = ps.InstanceBuilder()
@@ -37,13 +37,13 @@ def packing_solver(problem, seconds):
     return [row for sheet in rows for row in sheet]
 
 
-def sparrow(problem, seconds):
+def sparrow(problem, seconds, workers):
     import spyrrow
 
     items = [spyrrow.Item(str(i), [tuple(pt) for pt in group["polygon"]], group["count"], group["angles"])
              for i, group in enumerate(problem["groups"])]
     instance = spyrrow.StripPackingInstance("sheet", problem["height"], items)
-    config = spyrrow.StripPackingConfig(total_computation_time=max(1, int(seconds())), num_workers=1,
+    config = spyrrow.StripPackingConfig(total_computation_time=max(1, int(seconds())), num_workers=workers,
                                         seed=problem["seed"], poly_simpl_tolerance=None)
     result = instance.solve(config)
     pending = []
@@ -74,7 +74,7 @@ def sparrow(problem, seconds):
     return rows
 
 
-def cp_sat(problem, seconds):
+def cp_sat(problem, seconds, workers):
     # The native CP-SAT interface avoids bringing pandas and numpy into the installer.
     from ortools.sat.python import cp_model_helper as cp
     model = cp.CpModelProto()
@@ -143,7 +143,7 @@ def cp_sat(problem, seconds):
     constraint.y_intervals.extend(ys)
     wrapper = cp.SolveWrapper()
     parameters = cp.SatParameters()
-    parameters.num_workers = 1
+    parameters.num_workers = workers
     parameters.random_seed = problem["seed"]
     parameters.max_time_in_seconds = seconds()
     wrapper.set_parameters(parameters)
@@ -171,7 +171,7 @@ def main():
     def seconds():
         return max(0.01, request["deadline"]/1000 - time.time() - 0.25)
     try:
-        rows = ENGINES[request["engine"]](request["problem"], seconds)
+        rows = ENGINES[request["engine"]](request["problem"], seconds, request.get("workers", 1))
         reply = {"rows": rows}
     except Exception as error:
         reply = {"error": str(error)}

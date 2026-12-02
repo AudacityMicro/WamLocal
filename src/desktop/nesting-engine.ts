@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import path from "node:path";
 import type { Engine, EngineReply, Problem } from "../core/nesting-competition";
 
@@ -24,6 +25,12 @@ export function runNestingEngine(
   const remaining = deadline - Date.now();
   if (remaining <= 0 || signal?.aborted)
     return Promise.resolve({ error: "Time limit or cancellation" });
+  const copies = problem.groups.reduce((sum, group) => sum + group.count, 0);
+  // Leave cores for Electron, SVGnest and PackingSolver while the engines race.
+  const workers =
+    copies >= 12 && remaining >= 3000
+      ? Math.max(1, Math.min(3, Math.floor((availableParallelism() - 3) / 2)))
+      : 1;
   return new Promise((resolve) => {
     const child = spawn(binary, [], {
       windowsHide: true,
@@ -58,7 +65,7 @@ export function runNestingEngine(
     });
     // Leave stdin open as a lifetime signal to the helper.
     child.stdin.write(
-      JSON.stringify({ engine: name, problem, deadline }) + "\n",
+      JSON.stringify({ engine: name, problem, deadline, workers }) + "\n",
     );
   });
 }
