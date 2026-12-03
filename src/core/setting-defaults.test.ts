@@ -49,6 +49,25 @@ function fixture() {
   };
 }
 describe("scoped setting defaults", () => {
+  it("reuses role-specific defaults only for the matching material and contour type", () => {
+    const { a, b, library } = fixture();
+    let db = saveSettingDefault(library, "tabs.holes.count", 0, a);
+    db = saveSettingDefault(db, "tabs.outer.leadStyle", "straight", a);
+    db = saveSettingDefault(db, "contour.holes.lead", 1.5, a);
+    const material = matchingDefaultMaterial(db, a)!;
+    const rules = setJobMaterial(newJob(), material).tabRules!;
+    expect(rules.holes).toEqual({ count: 0 });
+    expect(rules.outer).toEqual({ leadStyle: "straight" });
+    expect(materialTabDefaults(b).holes).toBeUndefined();
+    const part = newPartDefaults(
+      makePart("Plate", [
+        rectangle(25, 25),
+        { ...rectangle(4, 4), hole: true },
+      ]),
+      material,
+    );
+    expect(part.contours.map((c) => c.lead)).toEqual([undefined, 1.5]);
+  });
   it("saves into the canonical material record despite copied working IDs without touching other materials, thicknesses, qualities or machines", () => {
     const { a, b, library } = fixture(),
       working = { ...a, id: "job-copy" };

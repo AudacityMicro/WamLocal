@@ -179,6 +179,13 @@ try {
   const inspected = await call("inspect_job", { file: "multi.job.json" });
   await call("write_job", { file: "transfer.wam", job: multi });
   assert.deepEqual(await call("read_job", { file: "transfer.wam" }), multi);
+  await call("configure_job", { file: "transfer.wam", tabRules: {
+    holes: { count: 0, lead: 1, leadStyle: "straight" }, outer: { width: 0.8 },
+  } });
+  await call("configure_job", { file: "transfer.wam", tabRules: { holes: { lead: 2 } } });
+  const rules = (await call("read_job", { file: "transfer.wam" })).tabRules;
+  assert.deepEqual(rules.holes, { count: 0, lead: 2, leadStyle: "straight" });
+  assert.deepEqual(rules.outer, { width: 0.8 });
   assert.equal(inspected.sheets.length, 3);
   assert.ok(inspected.sheets[0].pierces.length);
   const posted = await call("post_all", { file: "multi.job.json" });

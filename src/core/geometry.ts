@@ -1,4 +1,5 @@
 import { effectivePierceDiameter } from "./model";
+import { contourProcess, minimumHoleTabArea } from "./tab-defaults";
 import { leadInStart, smallHolePierce } from "./lead-in";
 import { searchBudget } from "./nesting-search";
 import ClipperLib from "clipper-lib";
@@ -152,34 +153,14 @@ export function plan(project: Project): Plan {
   const paths = project.parts
     .flatMap((p) =>
       transformed(p).flatMap((raw, contourIndex) => {
-        const stored = p.process ?? project.material;
-        const base = project.machineSettings
-          ? {
-              ...stored,
-              kerf: project.machineSettings.kerf,
-              abrasive: project.machineSettings.abrasive,
-            }
-          : stored;
-        const process = {
-          ...base,
-          lead: raw.lead ?? base.lead,
-          leadInOverlap: raw.leadInOverlap ?? base.leadInOverlap,
-          leadOutOverlap: raw.leadOutOverlap ?? base.leadOutOverlap,
-          ...(project.tabRules
-            ? {
-                tabCount: project.tabRules.count,
-                tabWidth: project.tabRules.width,
-              }
-            : {}),
-        };
+        const process = contourProcess(project, p, raw);
         const partArea = partAreas.get(p.id)!;
         const automaticTabsAllowed =
-          !project.tabRules ||
-          ((!raw.hole ||
+          (!raw.hole ||
             Math.abs(area(raw.points)) + 1e-8 >=
-              project.tabRules.minHoleArea) &&
-            (project.tabRules.maxPartArea === undefined ||
-              partArea <= project.tabRules.maxPartArea + 1e-8));
+              (project.tabRules?.minHoleArea ??
+                minimumHoleTabArea(project.material))) &&
+          (process.maxPartArea === null || partArea <= process.maxPartArea + 1e-8);
         const c = {
           ...raw,
           points: raw.points.filter(

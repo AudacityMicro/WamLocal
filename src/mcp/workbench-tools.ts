@@ -20,7 +20,7 @@ import {
   circle,
   contourSchema,
   pointSchema,
-  tabRulesSchema,
+  tabRulesPatchSchema,
   nestingSchema,
 } from "../core/model";
 import {
@@ -33,6 +33,7 @@ import {
 import {
   newPartDefaults,
   newContourDefaults,
+  materialTabDefaults,
   matchingDefaultMaterial,
   saveSettingDefault,
   resolveSettingDefault,
@@ -213,7 +214,7 @@ export function registerWorkbenchTools(server: McpServer, c: Context) {
   );
   server.tool(
     "configure_job",
-    "Change name/automatic naming, machine, material, shared stock size/spacing/origin, job tabs, lead-ins or nesting. Partial fields preserve other settings. Changing machine applies matching profiles; selecting material must match the resulting machine.",
+    "Change job naming, machine, material, stock, origin or nesting. Set tabRules.holes and tabRules.outer independently for tab width/count, lead length/shape and overlaps. minHoleArea and maxPartArea are in square millimetres. Partial fields preserve other settings.",
     {
       file,
       name: z.string().min(1).optional(),
@@ -223,7 +224,7 @@ export function registerWorkbenchTools(server: McpServer, c: Context) {
       stock: sheetSchema.shape.stock.partial().optional(),
       workOrigin: sheetSchema.shape.workOrigin.optional(),
       workOriginReference: sheetSchema.shape.workOriginReference.optional(),
-      tabRules: tabRulesSchema.partial().optional(),
+      tabRules: tabRulesPatchSchema.optional(),
       lead: z.number().min(0).max(30).optional(),
       leadStyle: z.enum(["arc", "straight"]).optional(),
       nesting: nestingSchema.partial().optional(),
@@ -244,14 +245,17 @@ export function registerWorkbenchTools(server: McpServer, c: Context) {
           if (a.automaticName !== undefined)
             job = { ...job, nameMode: a.automaticName ? "auto" : "manual" };
           const active = job.sheets[0].materialId;
+          const currentRules = job.tabRules ?? materialTabDefaults(job.materials.find(m => m.id === active)!);
           return jobSchema.parse({
             ...job,
             sharedSetup: true,
             nesting: a.nesting ? { ...job.nesting, ...a.nesting } : job.nesting,
             tabRules: a.tabRules
               ? {
-                  ...job.tabRules,
+                  ...currentRules,
                   ...a.tabRules,
+                  holes: a.tabRules.holes ? { ...currentRules.holes, ...a.tabRules.holes } : currentRules.holes,
+                  outer: a.tabRules.outer ? { ...currentRules.outer, ...a.tabRules.outer } : currentRules.outer,
                   ...(a.tabRules.width !== undefined &&
                   a.tabRules.automaticWidth === undefined
                     ? { automaticWidth: false }
@@ -385,7 +389,7 @@ export function registerWorkbenchTools(server: McpServer, c: Context) {
       partId: key,
       action: z.enum(["add", "update", "delete"]),
       contourIndex: z.number().int().nonnegative().optional(),
-      changes: contourSchema.partial().optional(),
+      changes: contourSchema.partial().extend({ hole: z.boolean().optional() }).optional(),
       resetFields: z
         .array(
           z.enum([
@@ -393,6 +397,7 @@ export function registerWorkbenchTools(server: McpServer, c: Context) {
             "tabMode",
             "tabs",
             "lead",
+            "leadStyle",
             "leadInOverlap",
             "leadOutOverlap",
             "startPosition",

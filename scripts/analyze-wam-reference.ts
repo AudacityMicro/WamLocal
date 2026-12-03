@@ -83,6 +83,8 @@ export async function compareCase(name: string) {
     tabCount: tabs.type === "none" ? 0 : tabs.tabCount,
     lead: tabs.enableLeads ? material.defaultLeadDist.value : 0,
   };
+  // These reference jobs applied their tab counts to holes of every size.
+  p.tabRules = { minHoleArea: 0, width: p.material.tabWidth, count: p.material.tabCount, automaticWidth: false };
   const local = plan(p);
   const endpoints = local.moves
     .filter((m) => m.kind === "cut")

@@ -9,7 +9,12 @@ export async function verifyWorkbench(page) {
   await page.getByRole('button',{name:'New part',exact:true}).click();
   await page.getByRole('button',{name:'Rectangle',exact:true}).click();
   await page.getByRole('tab',{name:'Cuts & tabs',exact:true}).click();
-  await page.getByRole('spinbutton',{name:'Lead length',exact:true}).fill('3.5');
+  const edge = await page.locator('[data-layer="contour-hit-area"]').evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() * .12).matrixTransform(path.getScreenCTM());
+    return { x: p.x, y: p.y };
+  });
+  await page.mouse.click(edge.x, edge.y);
+  await page.getByRole('spinbutton',{name:'Contour lead-in length',exact:true}).fill('3.5');
   await page.getByRole('button',{name:'Done editing',exact:true}).click();
   // Native OS file dialogs are covered separately; feed the same job into the
   // renderer's input so this smoke test is deterministic in both runtimes.

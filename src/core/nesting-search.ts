@@ -1,5 +1,6 @@
 import type { Part, Project } from "./model";
 import { effectivePierceDiameter } from "./model";
+import { contourCutDefaults } from "./tab-defaults";
 import type { Job } from "./job";
 
 /** Generate one seed per search, including runs started through MCP. */
@@ -16,7 +17,14 @@ export function processClearance(p: Part, project: Project) {
       process.kerf / 2,
       effectivePierceDiameter(process) / 2,
       ...p.contours.map((c) =>
-        (c.cut ?? p.cut) === "centerline" ? 0 : (c.lead ?? process.lead),
+        (c.cut ?? p.cut) === "centerline"
+          ? 0
+          : (c.lead ??
+            contourCutDefaults(
+              base,
+              project.tabRules,
+              c.hole ? "holes" : "outer",
+            ).lead),
       ),
     ) +
     Math.max(0, p.stockToLeave ?? 0) +

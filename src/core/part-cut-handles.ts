@@ -1,4 +1,5 @@
 import type { Contour, Part, Point, Project } from "./model";
+import { contourProcess } from "./tab-defaults";
 import { distance, transformed } from "./geometry";
 import { closestOnPath, pointOnPath } from "./path-math";
 import type { planForPosting } from "./postprocessor";
@@ -90,7 +91,7 @@ export function moveCutHandle(
     const entry =
       drag.entryPoint ?? pointOnPath(contour.points, true, drag.entryFraction);
     at = { x: at.x - (drag.offset?.x ?? 0), y: at.y - (drag.offset?.y ?? 0) };
-    const style = (part.process ?? project.material).leadStyle ?? "arc";
+    const style = contourProcess(project, part, raw).leadStyle;
     const length =
       distance(entry, at) * (style === "arc" ? Math.PI / (2 * Math.SQRT2) : 1);
     change = { lead: Number(Math.max(0, Math.min(30, length)).toFixed(5)) };

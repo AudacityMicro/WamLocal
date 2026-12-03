@@ -1,4 +1,5 @@
 import { automaticJobName, jobDate } from "./job-name";
+import { minimumHoleTabArea } from "./tab-defaults";
 import {
   deduplicateContours,
   classifyImportedContours,
@@ -251,7 +252,7 @@ export function newJob(
       width: material.tabWidth,
       count: material.tabCount,
       automaticWidth: true,
-      minHoleArea: 0,
+      minHoleArea: minimumHoleTabArea(material),
     },
     materials: [material],
     parts: [],
@@ -282,6 +283,7 @@ export function readJob(value: unknown): Job {
     name: old.name,
     machine: old.machine,
     materials: [material],
+    tabRules: old.tabRules,
     parts: old.parts.map((p) => ({
       ...p,
       x: 0,

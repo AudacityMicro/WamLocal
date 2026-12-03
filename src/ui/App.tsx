@@ -12,11 +12,13 @@ import { saveJobMaterialProfiles } from "../core/job-material-actions";
 import { McpPage } from "./McpPage";
 import { JobActions } from "./JobActions";
 import { PartCutHandles } from "./PartCutHandles";
+import { contourCutDefaults } from "../core/tab-defaults";
 import { NumericInput } from "./NumericInput";
 import { SettingDefaultsProvider, SettingsScope } from "./SettingDefaults";
 import {
   applyNewJobDefaults,
   matchingDefaultMaterial,
+  materialTabDefaults,
   newPartDefaults,
 } from "../core/setting-defaults";
 import { SheetPreview } from "./SheetPreview";
@@ -811,10 +813,8 @@ export default function App() {
       ),
       sharedSetup: true,
       tabRules: loaded.tabRules ?? {
-        width: oldMaterial.tabWidth,
-        count: oldMaterial.tabCount,
+        ...materialTabDefaults(oldMaterial),
         automaticWidth: false,
-        minHoleArea: 0,
       },
     });
     setJob(shared);
@@ -2385,16 +2385,12 @@ export default function App() {
                         )}
                         values={{
                           stockToLeave: project.parts[0].stockToLeave ?? 0,
-                          lead: project.material.lead,
-                          leadStyle: project.material.leadStyle ?? "arc",
                           cornerSlowdown:
                             project.material.cornerSlowdown !== false,
                           cut: project.parts[0].cut,
                         }}
                         fallbacks={{
                           stockToLeave: 0,
-                          lead: 2,
-                          leadStyle: "arc",
                           cornerSlowdown: true,
                           cut: "outside",
                         }}
@@ -2428,36 +2424,11 @@ export default function App() {
                             }
                           />
 
-                          <NumberField
-                            label="Lead length"
-                            value={project.material.lead}
-                            max={30}
-                            step={0.5}
-                            onChange={(v) => material("lead", v)}
-                          />
                         </div>
                         <p className="micro">
-                          Positive stock to leave enlarges the outside and
-                          reduces holes; negative values do the reverse. The
-                          allowance is per side. Tab widths are finished bridge
-                          sizes; kerf and tangent-arc clearance are added
-                          automatically. Automatic tab widths, counts and area
-                          rules are set on the Jobs page. Leads are scrap-side
-                          entries: inside holes and outside outer profiles.
+                          Stock to leave is per side. Positive values enlarge the outer perimeter and reduce holes.
+                          Set automatic tabs and lead-ins for each contour type on the Jobs page, or select a contour here to override them.
                         </p>
-                        <label className="field">
-                          <span>Lead shape</span>
-                          <select
-                            data-default-key="leadStyle"
-                            value={project.material.leadStyle ?? "arc"}
-                            onChange={(e) =>
-                              material("leadStyle", e.target.value)
-                            }
-                          >
-                            <option value="arc">Tangent arc</option>
-                            <option value="straight">Straight</option>
-                          </select>
-                        </label>
                         <label className="check">
                           <input
                             data-default-key="cornerSlowdown"
@@ -2494,7 +2465,8 @@ export default function App() {
                             (m) => m.id === definition.materialId,
                           )}
                           part={project.parts[0]}
-                          defaultLead={project.material.lead}
+                          tabRules={project.tabRules}
+                          baseProcess={project.parts[0].process ?? project.material}
                           selected={Math.min(
                             contourIndex,
                             project.parts[0].contours.length - 1,
@@ -3385,8 +3357,7 @@ export default function App() {
                                             position: nearest.fraction,
                                             width: Math.max(
                                               0.01,
-                                              job.tabRules?.width ??
-                                                project.material.tabWidth,
+                                              contourCutDefaults(p.process ?? project.material, project.tabRules, target.hole ? "holes" : "outer").width,
                                             ),
                                           },
                                         ],

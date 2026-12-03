@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import type { Part, Point, Project } from "../core/model";
 import { transformed } from "../core/geometry";
+import { contourProcess } from "../core/tab-defaults";
 import { closestOnPath, pointOnPath } from "../core/path-math";
 import { planForPosting } from "../core/postprocessor";
 import {
@@ -189,8 +190,7 @@ export function PartCutHandles({
         const supportsLead =
           (shown.contours[ci].cut ?? shown.cut) !== "centerline";
         const lead = supportsLead
-          ? (shown.contours[ci].lead ??
-            (shown.process ?? project.material).lead)
+          ? contourProcess(project, shown, c).lead
           : 0;
         const leadAt = op?.start ?? entry,
           dx = leadAt.x - entry.x,

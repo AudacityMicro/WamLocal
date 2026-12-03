@@ -26,6 +26,8 @@ export async function comparePostedReference(name: string) {
     project.parts = [part];
     project.material = { name: material.name, thickness: material.thickness.value * 25.4, feed: material.speedMode[workspace.selectedMaterial.quality].value, pierce: material.pierceTime.value, kerf: 0.9652, tabWidth: tabs.tabSize * 25.4, tabCount: tabs.type === "none" ? 0 : tabs.tabCount, lead: tabs.enableLeads ? material.defaultLeadDist.value : 0 };
   }
+  // Reproduce the captured tab policy, including tabs on small holes.
+  project.tabRules ??= { minHoleArea: 0, width: project.material.tabWidth, count: project.material.tabCount, automaticWidth: false };
   const job = readJob(project), posted = postJob(job)[0];
   const wam = auditNc(reference), local = auditNc(posted.content);
   const parameters = workspace.tabs[0];
