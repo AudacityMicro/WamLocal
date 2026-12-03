@@ -3,10 +3,12 @@ import { useDisplayUnits } from "./display-units";
 export interface NestingComparison {
   scope: string;
   winner: string;
+  bestMethods: string[];
   objective: string;
   trials: {
     name: string;
     status: string;
+    workers?: number;
     placed?: number;
     sheets?: number;
     measure?: number;
@@ -18,23 +20,31 @@ export function NestingResults({ result }: { result: NestingComparison }) {
   return (
     <details className="nesting-results">
       <summary>
-        Last {result.scope} nest · {result.winner}
+        Last {result.scope} nest ·{" "}
+        {result.bestMethods.length ? result.winner : "No placement"}
+        {result.bestMethods.length > 1 && " (tied)"}
       </summary>
       <table>
         <thead>
           <tr>
-            <th>Engine</th>
+            <th>Method</th>
             <th>Copies</th>
             <th>Sheets used</th>
             <th>
               {area ? "Total bounding area" : `Total used ${result.objective}`}
             </th>
+            <th>Workers</th>
           </tr>
         </thead>
         <tbody>
           {result.trials.map((t) => (
             <tr key={t.name}>
-              <td>{t.name}</td>
+              <td>
+                {t.name}
+                {result.bestMethods.length > 1 &&
+                  result.bestMethods.includes(t.name) &&
+                  " · Tied best"}
+              </td>
               {t.measure === undefined ? (
                 <td colSpan={3}>{t.status}</td>
               ) : (
@@ -48,6 +58,7 @@ export function NestingResults({ result }: { result: NestingComparison }) {
                   </td>
                 </>
               )}
+              <td>{t.workers ?? (t.status === "valid" ? 1 : "—")}</td>
             </tr>
           ))}
         </tbody>

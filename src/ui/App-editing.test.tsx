@@ -3,6 +3,7 @@ import { afterEach, it, expect, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import App from "./App";
+import { MCP_TOOL_GROUPS } from "./mcp-guide";
 import { newJob } from "../core/job";
 import { makePart, rectangle } from "../core/model";
 let root: Root | undefined, host: HTMLDivElement | undefined;
@@ -165,7 +166,9 @@ it("gives Presets, Machine and MCP full-page content, and copies the generated M
   await page("Machine");
   expect(host!.querySelector(".machine-settings-page")).not.toBeNull();
   await page("MCP");
-  expect(host!.querySelectorAll(".mcp-tool-groups li")).toHaveLength(48);
+  expect(
+    Array.from(host!.querySelectorAll(".mcp-tool-groups li"), (tool) => tool.textContent),
+  ).toEqual(MCP_TOOL_GROUPS.flatMap((group) => [...group.tools]));
   const configuration = JSON.parse(
     host!.querySelector<HTMLTextAreaElement>(
       'textarea[aria-label="MCP client configuration"]',

@@ -1,14 +1,20 @@
+import { useState } from "react";
 import { Plus, Pencil } from "lucide-react";
 import { NumericInput } from "./NumericInput";
 import {
   defaultJobMaterial,
   matchingDefaultMaterial,
+  materialTabDefaults,
 } from "../core/setting-defaults";
 import { SettingsScope } from "./SettingDefaults";
 import type { Job, JobMaterial, MaterialLibrary } from "../core/job";
+import type { ContourRules } from "../core/model";
 import { jobSchema } from "../core/job";
 import { setJobMaterial } from "../core/job-ops";
-import { defaultTabWidth } from "../core/tab-defaults";
+import {
+  DEFAULT_MIN_HOLE_AREA_MM2,
+  contourCutDefaults,
+} from "../core/tab-defaults";
 import { AreaInput, LengthInput, useDisplayUnits } from "./display-units";
 import { PresetSelector } from "./PresetSelector";
 import { WorkOriginPicker } from "./WorkOriginPicker";
@@ -28,12 +34,15 @@ export function JobSettings({
   const u = useDisplayUnits(),
     sheet = job.sheets[0];
   const material = job.materials.find((m) => m.id === sheet.materialId)!;
-  const tabs: NonNullable<Job["tabRules"]> = job.tabRules ?? {
-    width: defaultTabWidth(material.thickness),
-    count: 2,
-    automaticWidth: true,
-    minHoleArea: 0,
-  };
+  const [role, setRole] = useState<"holes" | "outer">("outer");
+  const tabs = job.tabRules ?? materialTabDefaults(material);
+  const values = contourCutDefaults(material, tabs, role);
+  const preset = matchingDefaultMaterial(library, material) ?? material;
+  const defaults = contourCutDefaults(
+    preset,
+    materialTabDefaults(preset),
+    role,
+  );
   const updateTabs = (change: Partial<typeof tabs>) =>
     onChange(
       jobSchema.parse({
@@ -42,6 +51,8 @@ export function JobSettings({
         tabRules: { ...tabs, ...change },
       }),
     );
+  const updateRole = (change: ContourRules) =>
+    updateTabs({ [role]: { ...tabs[role], ...change } });
   return (
     <>
       <SettingsScope
@@ -215,154 +226,50 @@ export function JobSettings({
           </p>
         </details>
       </SettingsScope>
-      <SettingsScope
-        title={`${material.name} · ${u.length(material.thickness)} · ${material.machine} · ${material.quality ?? "custom"}`}
-        material={material}
-        prefix="tabs."
-        values={tabs}
-        fallbacks={{
-          width: defaultTabWidth(material.thickness),
-          count: 2,
-          automaticWidth: true,
-          minHoleArea: 0,
-          maxPartArea: null,
-        }}
-        onRevert={(key, v) =>
-          updateTabs({
-            [key]: v === null ? undefined : v,
-            ...(key === "width"
-              ? {
-                  automaticWidth:
-                    material.settingDefaults?.["tabs.width"] === undefined,
-                }
-              : {}),
-          })
-        }
-      >
-        <details className="job-nesting-options" open>
-          <summary>Tabs &amp; lead-ins</summary>
-          <SettingsScope
-            title={`${material.name} · lead-in defaults`}
-            material={material}
-            values={{
-              lead: material.lead,
-              leadInOverlap: material.leadInOverlap ?? 0,
-              leadOutOverlap: material.leadOutOverlap ?? 0,
-              leadStyle: material.leadStyle ?? "arc",
-            }}
-            fallbacks={{
-              lead: 2,
-              leadStyle: "arc",
-              leadInOverlap: 0,
-              leadOutOverlap: 0,
-            }}
-            onRevert={(key, value) =>
-              onChange(
-                jobSchema.parse({
-                  ...job,
-                  materials: job.materials.map((m) =>
-                    m.id === material.id ? { ...m, [key]: value } : m,
-                  ),
-                }),
-              )
-            }
+      <details className="job-nesting-options" open>
+        <summary>Tabs &amp; lead-ins</summary>
+        <label className="field">
+          <span>Contour type</span>
+          <select
+            aria-label="Contour type"
+            value={role}
+            onChange={(e) => setRole(e.target.value as typeof role)}
           >
-            <div className="field-grid">
-              <label className="field">
-                <span>Lead-in length · {u.unit}</span>
-                <LengthInput
-                  data-default-key="lead"
-                  aria-label="Job lead-in length"
-                  value={material.lead}
-                  min={0}
-                  max={30}
-                  onChange={(lead) =>
-                    onChange(
-                      jobSchema.parse({
-                        ...job,
-                        materials: job.materials.map((m) =>
-                          m.id === material.id ? { ...m, lead } : m,
-                        ),
-                      }),
-                    )
-                  }
-                />
-              </label>
-              {(["leadInOverlap", "leadOutOverlap"] as const).map((key) => (
-                <label className="field" key={key}>
-                  <span>
-                    {key === "leadInOverlap"
-                      ? "Lead-in overlap"
-                      : "Lead-out overlap"}{" "}
-                    · {u.unit}
-                  </span>
-                  <LengthInput
-                    data-default-key={key}
-                    aria-label={
-                      key === "leadInOverlap"
-                        ? "Job lead-in overlap"
-                        : "Job lead-out overlap"
-                    }
-                    value={material[key] ?? 0}
-                    min={0}
-                    max={30}
-                    onChange={(value) =>
-                      onChange(
-                        jobSchema.parse({
-                          ...job,
-                          materials: job.materials.map((m) =>
-                            m.id === material.id ? { ...m, [key]: value } : m,
-                          ),
-                        }),
-                      )
-                    }
-                  />
-                </label>
-              ))}
-              <label className="field">
-                <span>Lead-in shape</span>
-                <select
-                  data-default-key="leadStyle"
-                  aria-label="Job lead-in shape"
-                  value={material.leadStyle ?? "arc"}
-                  onChange={(e) =>
-                    onChange(
-                      jobSchema.parse({
-                        ...job,
-                        materials: job.materials.map((m) =>
-                          m.id === material.id
-                            ? { ...m, leadStyle: e.target.value }
-                            : m,
-                        ),
-                      }),
-                    )
-                  }
-                >
-                  <option value="arc">Tangent arc</option>
-                  <option value="straight">Straight</option>
-                </select>
-              </label>
-            </div>
-            <p className="micro">
-              Lead-ins apply with or without tabs. Set length to zero to
-              disable. Overlap extends cutting along closed profiles before and
-              after the entry point; it stops at tabs. Contour overrides are set
-              in the part editor.
-            </p>
-          </SettingsScope>
+            <option value="outer">Outer perimeters</option>
+            <option value="holes">Holes</option>
+          </select>
+        </label>
+        <SettingsScope
+          title={`${material.name} · ${role === "holes" ? "holes" : "outer perimeters"}`}
+          material={material}
+          prefix={`tabs.${role}.`}
+          values={values}
+          fallbacks={defaults}
+          onRevert={(key, value) => {
+            const inherited = contourCutDefaults(
+              material,
+              { ...tabs, [role]: undefined },
+              role,
+            );
+            const isInherited =
+              !Object.hasOwn(
+                preset.settingDefaults ?? {},
+                `tabs.${role}.${key}`,
+              ) && value === inherited[key as keyof ContourRules];
+            updateRole({ [key]: isInherited ? undefined : value });
+          }}
+        >
           <div className="field-grid">
             <label className="field">
               <span>Tab width · {u.unit}</span>
               <LengthInput
                 data-default-key="width"
                 aria-label="Job tab width"
-                value={tabs.width}
                 min={0}
                 max={20}
                 step={0.0254}
-                onChange={(width) =>
-                  updateTabs({ width, automaticWidth: false })
-                }
+                value={values.width}
+                onChange={(width) => updateRole({ width })}
               />
             </label>
             <label className="field">
@@ -371,35 +278,87 @@ export function JobSettings({
                 data-default-key="count"
                 aria-label="Job tab count"
                 integer
-
                 min={0}
                 max={20}
-                value={tabs.count}
-                onChange={(e) => {
-                  const count = e;
-                  if (Number.isInteger(count) && count >= 0 && count <= 20)
-                    updateTabs({ count });
-                }}
+                value={values.count}
+                onChange={(count) => updateRole({ count })}
               />
             </label>
+            {(["lead", "leadInOverlap", "leadOutOverlap"] as const).map(
+              (key) => {
+                const label = {
+                  lead: "Lead-in length",
+                  leadInOverlap: "Lead-in overlap",
+                  leadOutOverlap: "Lead-out overlap",
+                }[key];
+                return (
+                  <label className="field" key={key}>
+                    <span>
+                      {label} · {u.unit}
+                    </span>
+                    <LengthInput
+                      data-default-key={key}
+                      aria-label={`Job ${label.toLowerCase()}`}
+                      min={0}
+                      max={30}
+                      value={values[key]}
+                      onChange={(value) => updateRole({ [key]: value })}
+                    />
+                  </label>
+                );
+              },
+            )}
             <label className="field">
-              <span>Minimum hole area for tabs · {u.areaUnit}</span>
-              <AreaInput
-                data-default-key="minHoleArea"
-                aria-label="Minimum hole area for tabs"
-                value={tabs.minHoleArea}
-                onChange={(minHoleArea) => updateTabs({ minHoleArea })}
-              />
+              <span>Lead-in shape</span>
+              <select
+                data-default-key="leadStyle"
+                aria-label="Job lead-in shape"
+                value={values.leadStyle}
+                onChange={(e) =>
+                  updateRole({
+                    leadStyle: e.target.value as ContourRules["leadStyle"],
+                  })
+                }
+              >
+                <option value="arc">Tangent arc</option>
+                <option value="straight">Straight</option>
+              </select>
             </label>
+          </div>
+          <p className="micro">
+            Set the tab count to zero to skip automatic tabs. Set the lead-in
+            length to zero to disable the lead-in.
+          </p>
+          <div className="field-grid">
+            {role === "holes" && (
+              <SettingsScope
+                title={material.name}
+                material={material}
+                prefix="tabs."
+                values={{ minHoleArea: tabs.minHoleArea }}
+                fallbacks={{ minHoleArea: DEFAULT_MIN_HOLE_AREA_MM2 }}
+                onRevert={(_, minHoleArea) => updateTabs({ minHoleArea })}
+              >
+                <label className="field">
+                  <span>Minimum hole area for tabs · {u.areaUnit}</span>
+                  <AreaInput
+                    data-default-key="minHoleArea"
+                    aria-label="Minimum hole area for tabs"
+                    value={tabs.minHoleArea}
+                    onChange={(minHoleArea) => updateTabs({ minHoleArea })}
+                  />
+                </label>
+              </SettingsScope>
+            )}
             <label className="field">
               <span>Maximum part area for tabs · {u.areaUnit}</span>
               <AreaInput
                 data-default-key="maxPartArea"
                 aria-label="Maximum part area for tabs"
-                disabled={tabs.maxPartArea === undefined}
-                value={tabs.maxPartArea ?? 0}
+                disabled={values.maxPartArea === null}
+                value={values.maxPartArea ?? 0}
                 onChange={(maxPartArea) => {
-                  if (maxPartArea > 0) updateTabs({ maxPartArea });
+                  if (maxPartArea > 0) updateRole({ maxPartArea });
                 }}
               />
             </label>
@@ -408,32 +367,23 @@ export function JobSettings({
             <input
               type="checkbox"
               data-default-key="maxPartArea"
-              checked={tabs.maxPartArea !== undefined}
+              checked={values.maxPartArea !== null}
               onChange={(e) =>
-                updateTabs({
+                updateRole({
                   maxPartArea: e.target.checked
                     ? sheet.stock.width * sheet.stock.height
-                    : undefined,
+                    : null,
                 })
               }
             />
             Limit automatic tabs by part area
           </label>
           <p className="micro">
-            Small holes below the minimum and parts above the maximum get no
-            automatic tabs. Part area is the outer area minus holes, at placed
-            scale. Equality includes tabs. Zero minimum includes all holes.
-            Manual tabs remain explicit overrides in the part editor.
+            Area limits apply to automatic tabs. You can place a tab on any
+            closed contour in the part editor.
           </p>
-          <p className="micro">
-            Default widths decrease with thickness, from {u.length(1.016)} to{" "}
-            {u.length(0.254)}. These are starting values, not limits; custom
-            widths may be smaller or larger. Width is the minimum finished
-            bridge. Kerf and tangent-arc clearance are added automatically, so
-            the gap on the profile may be wider.
-          </p>
-        </details>
-      </SettingsScope>
+        </SettingsScope>
+      </details>
     </>
   );
 }

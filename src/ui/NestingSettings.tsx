@@ -117,7 +117,7 @@ export function NestingSettings({
           {select("Packing method", "method", [
             ["auto", "Automatic · compete for best layout"],
             ["outline", "SVGnest outlines"],
-            ["bounds", "Bounding boxes (fast)"],
+            ["bounds", "MaxRects bounding boxes"],
           ])}
           {select("Part ordering", "order", [
             ["area", "Largest area first"],

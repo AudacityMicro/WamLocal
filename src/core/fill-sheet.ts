@@ -5,8 +5,13 @@ import {
   materialsCompatible,
   type Job,
 } from "./job";
-import { compete, type RunEngine } from "./nesting-competition";
+import {
+  compete,
+  type RunEngine,
+  type RunCandidate,
+} from "./nesting-competition";
 import { searchSettings } from "./nesting-search";
+import type { RunBaseline } from "./nesting-baseline";
 
 export function canFillOneSheet(job: Job) {
   const count = job.parts.filter((part) => part.quantity > 0).length;
@@ -19,6 +24,10 @@ export async function fillOneSheet(
   rotate?: boolean,
   onProgress?: Parameters<typeof compete>[2],
   run?: RunEngine,
+  runScanline?: RunCandidate,
+  runBeam?: RunCandidate,
+  runBaseline?: RunBaseline,
+  runSkyline?: RunCandidate,
 ) {
   if (!canFillOneSheet(job))
     throw Error(
@@ -116,6 +125,10 @@ export async function fillOneSheet(
           : undefined,
       ),
     run,
+    runScanline,
+    runBeam,
+    runBaseline,
+    runSkyline,
   );
   const value = "sheets" in result.value ? applyLayout(result.value) : job;
   return {

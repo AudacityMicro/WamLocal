@@ -219,6 +219,18 @@ try {
   });
   job = await call("nest_sheet", { file, sheetId });
   assert.equal(job.sheets[0].placements.length, 2);
+  const firstPick = job.sheets[0].placements[1].id;
+  await call("configure_job", { file, cutOrder: "pick-order" });
+  job = await call("set_sheet_cut_picks", {
+    file,
+    sheetId,
+    picks: [{ placementId: firstPick, contourIndex: 1 }],
+  });
+  assert.ok(job.sheets[0].cutPicks[0].geometryKey);
+  const firstCut = (await call("inspect_job", { file })).sheets[0].operations[0];
+  assert.equal(firstCut.partId, firstPick);
+  assert.equal(firstCut.contourIndex, 1);
+  job = await call("configure_job", { file, cutOrder: "smallest" });
   const svg = await client.callTool({
     name: "export_job_svg",
     arguments: { file, sheetId, toolpaths: true },
@@ -437,7 +449,7 @@ try {
     name: "SH Shim",
   });
   await copyFile(
-    "fixtures/dxf/shim-duplicate.dxf",
+    "fixtures/dxf/synthetic-duplicate-plate.dxf",
     path.join(root, "Shim.dxf"),
   );
   const shimImported = await call("import_parts", {

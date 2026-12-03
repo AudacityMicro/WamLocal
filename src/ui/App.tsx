@@ -12,11 +12,13 @@ import { saveJobMaterialProfiles } from "../core/job-material-actions";
 import { McpPage } from "./McpPage";
 import { JobActions } from "./JobActions";
 import { PartCutHandles } from "./PartCutHandles";
+import { contourCutDefaults } from "../core/tab-defaults";
 import { NumericInput } from "./NumericInput";
 import { SettingDefaultsProvider, SettingsScope } from "./SettingDefaults";
 import {
   applyNewJobDefaults,
   matchingDefaultMaterial,
+  materialTabDefaults,
   newPartDefaults,
 } from "../core/setting-defaults";
 import { SheetPreview } from "./SheetPreview";
@@ -33,6 +35,7 @@ import {
 } from "../core/sheet-placement";
 import { NestingSettings } from "./NestingSettings";
 import { NestingResults, type NestingComparison } from "./NestingResults";
+import { NestingProgressPanel } from "./NestingProgressPanel";
 import type { NestingProgress } from "../core/job-nesting";
 import { MachineSettingsEditor } from "./MachineSettingsEditor";
 import {
@@ -359,7 +362,6 @@ export default function App() {
   );
   const [nestingProgress, setNestingProgress] =
     useState<NestingProgress | null>(null);
-  const [nestingTick, setNestingTick] = useState(0);
   const [engineReport, setEngineReport] = useState<NestingComparison | null>(null);
   const nestingStarted = useRef(0);
   const nestCheckpoint = useRef<{
@@ -373,11 +375,6 @@ export default function App() {
   const nestingWorker = useRef<Worker | null>(null),
     jobRef = useRef(job);
   jobRef.current = job;
-  useEffect(() => {
-    if (!nestingBusy) return;
-    const timer = setInterval(() => setNestingTick((n) => n + 1), 500);
-    return () => clearInterval(timer);
-  }, [nestingBusy]);
   const [sheetSelection, setSheetSelection] = useState<{
     sheetId: string;
     ids: string[];
@@ -816,10 +813,8 @@ export default function App() {
       ),
       sharedSetup: true,
       tabRules: loaded.tabRules ?? {
-        width: oldMaterial.tabWidth,
-        count: oldMaterial.tabCount,
+        ...materialTabDefaults(oldMaterial),
         automaticWidth: false,
-        minHoleArea: 0,
       },
     });
     setJob(shared);
@@ -1291,7 +1286,6 @@ export default function App() {
     const snapshot = job,
       viewAtStart = targetView;
     nestingStarted.current = Date.now();
-    setNestingTick(0);
     setNestingProgress(null);
     setFillSearch(fill);
     setEngineReport(null);
@@ -1315,8 +1309,8 @@ export default function App() {
     };
     worker.onmessage = (e) => {
       if (e.data.type === "engine" && window.nestingEngines) {
-        const {name, problem, deadline} = e.data;
-        void window.nestingEngines.run(searchId,name,problem,deadline)
+        const {name, problem, deadline, workers} = e.data;
+        void window.nestingEngines.run(searchId,name,problem,deadline,workers)
           .catch((e: Error) => ({ error:e.message }))
           .then(result => {
             if(nestingWorker.current === worker) worker.postMessage({type:"engine-result",name,result});
@@ -1339,6 +1333,14 @@ export default function App() {
       if (jobRef.current !== snapshot)
         return notify("Job changed during nesting; result was not applied");
       const report = e.data.report;
+      if (report?.trials?.length)
+        setEngineReport({
+          scope: all && !fill ? "job" : snapshot.sheets.find(s => s.id === (sheetId ?? viewAtStart.id))?.name ?? "sheet",
+          winner: report.winner,
+          bestMethods: report.bestMethods,
+          trials: report.trials,
+          objective: snapshot.nesting?.objective ?? "compact",
+        });
       if (fill && !report.placed)
         return notify(
           report.timedOut
@@ -1367,32 +1369,34 @@ export default function App() {
             (n: number, p: { quantity: number }) => n + p.quantity,
             0,
           ) ?? 0;
-      if (report?.trials?.length)
-        setEngineReport({
-          scope: all ? "job" : snapshot.sheets.find(s => s.id === viewAtStart.id)?.name ?? "sheet",
-          winner: report.winner,
-          trials: report.trials,
-          objective: snapshot.nesting?.objective ?? "compact",
-        });
       notify(
         (fill
           ? `Filled ${snapshot.sheets.find(s => s.id === sheetId)?.name ?? "sheet"} with ${report.placed} copies`
           : remaining
           ? `Kept ${report.placed} of ${report.total} copies; ${remaining} remain unplaced (${report.timedOut ? "time limit reached" : report.reason === "sheet-limit" ? "sheet limit reached" : "no better placement found"}).`
           : `Nesting complete: ${report?.placed ?? project.parts.length} copies placed`) +
-          (report?.trials?.some((t: { name:string; status:string }) => t.name !== "Built-in" && t.status === "valid") ? ` · Best layout: ${report.winner}` : ""),
+          (report?.bestMethods?.length ? ` · ${report.winner}${report.bestMethods.length > 1 ? " (tied)" : ""}` : ""),
       );
     };
     worker.onerror = () => {
       finish();
       notify("Nesting worker failed; job was preserved");
     };
-    worker.postMessage({
-      fillSheetId: fill ? sheetId : undefined,
-      native: !!window.nestingEngines,
-      value: outputsJob ? job : { ...targetProject, nesting: job.nesting },
-      rotate,
-    });
+    const start = (processors: number, native: boolean) => {
+      if (nestingWorker.current !== worker) return;
+      worker.postMessage({
+        fillSheetId: fill ? sheetId : undefined,
+        processors, native,
+        value: outputsJob ? job : { ...targetProject, nesting: job.nesting },
+        rotate,
+      });
+    };
+    if (window.nestingEngines)
+      void window.nestingEngines.capacity().then(
+        ({processors,native}) => start(processors,native),
+        () => start(navigator.hardwareConcurrency,false),
+      );
+    else start(navigator.hardwareConcurrency,false);
   }
   function finishPen(closed = true) {
     if (draft.length < 2) return;
@@ -2104,34 +2108,13 @@ export default function App() {
                   />
                 )}
                 {nestingBusy && (
-                  <div className="nesting-progress" role="status">
-                    <b>
-                      {nestingProgress?.phase ?? "Preparing nesting search"}
-                    </b>
-                    <p>
-                      {nestingProgress?.placed ?? 0}{" "}
-                      {!fillSearch && `/ ${nestingProgress?.total ?? job.parts.reduce((n, p) => n + p.quantity, 0)} `}
-                      copies placed · Pass {nestingProgress?.pass ?? 1}
-                    </p>
-                    <p>
-                      {Math.floor((Date.now() - nestingStarted.current) / 1000)}
-                      s elapsed
-                      {nestingProgress
-                        ? ` / ${Math.ceil(nestingProgress.budgetMs / 1000)}s current budget`
-                        : ""}
-                      {nestingProgress?.extensions
-                        ? ` · ${nestingProgress.extensions} time extensions`
-                        : ""}
-                    </p>
-                    <div className="button-row">
-                      <button onClick={() => stopNest(true)}>
-                        Stop &amp; keep best
-                      </button>
-                      <button onClick={() => stopNest(false)}>
-                        Cancel search
-                      </button>
-                    </div>
-                  </div>
+                  <NestingProgressPanel
+                    progress={nestingProgress}
+                    started={nestingStarted.current}
+                    fill={fillSearch}
+                    canKeep={!!nestCheckpoint.current && (nestingProgress?.placed ?? 0) > 0}
+                    onStop={stopNest}
+                  />
                 )}
                 {mode === "job" ? (
                   <p className="muted">
@@ -2402,16 +2385,12 @@ export default function App() {
                         )}
                         values={{
                           stockToLeave: project.parts[0].stockToLeave ?? 0,
-                          lead: project.material.lead,
-                          leadStyle: project.material.leadStyle ?? "arc",
                           cornerSlowdown:
                             project.material.cornerSlowdown !== false,
                           cut: project.parts[0].cut,
                         }}
                         fallbacks={{
                           stockToLeave: 0,
-                          lead: 2,
-                          leadStyle: "arc",
                           cornerSlowdown: true,
                           cut: "outside",
                         }}
@@ -2445,36 +2424,11 @@ export default function App() {
                             }
                           />
 
-                          <NumberField
-                            label="Lead length"
-                            value={project.material.lead}
-                            max={30}
-                            step={0.5}
-                            onChange={(v) => material("lead", v)}
-                          />
                         </div>
                         <p className="micro">
-                          Positive stock to leave enlarges the outside and
-                          reduces holes; negative values do the reverse. The
-                          allowance is per side. Tab widths are finished bridge
-                          sizes; kerf and tangent-arc clearance are added
-                          automatically. Automatic tab widths, counts and area
-                          rules are set on the Jobs page. Leads are scrap-side
-                          entries: inside holes and outside outer profiles.
+                          Stock to leave is per side. Positive values enlarge the outer perimeter and reduce holes.
+                          Set automatic tabs and lead-ins for each contour type on the Jobs page, or select a contour here to override them.
                         </p>
-                        <label className="field">
-                          <span>Lead shape</span>
-                          <select
-                            data-default-key="leadStyle"
-                            value={project.material.leadStyle ?? "arc"}
-                            onChange={(e) =>
-                              material("leadStyle", e.target.value)
-                            }
-                          >
-                            <option value="arc">Tangent arc</option>
-                            <option value="straight">Straight</option>
-                          </select>
-                        </label>
                         <label className="check">
                           <input
                             data-default-key="cornerSlowdown"
@@ -2511,12 +2465,14 @@ export default function App() {
                             (m) => m.id === definition.materialId,
                           )}
                           part={project.parts[0]}
-                          defaultLead={project.material.lead}
+                          tabRules={project.tabRules}
+                          baseProcess={project.parts[0].process ?? project.material}
                           selected={Math.min(
                             contourIndex,
                             project.parts[0].contours.length - 1,
                           )}
                           onChange={(p) => edit({ ...project, parts: [p] })}
+                          placingTabs={tool === "tabs"}
                           onTabs={() => {
                             setTool("tabs");
                             setSelected(definition.id);
@@ -2829,6 +2785,10 @@ export default function App() {
                     controlsId={controlsId}
                     showLabels={showFileLabels}
                     showPaths={!!sheetToolpaths[sheet.id]}
+                    onCutPicks={(cutPicks) => editJob({
+                      ...job,
+                      sheets: job.sheets.map((s) => s.id === sheet.id ? { ...s, cutPicks } : s),
+                    })}
                     onShowPaths={(show) =>
                       setSheetToolpaths((p) => ({ ...p, [sheet.id]: show }))
                     }
@@ -3356,6 +3316,7 @@ export default function App() {
                               if (definition) setMode("part");
                             }}
                             onPointerDown={(e) => {
+                              if (e.altKey || e.button !== 0) return;
                               if (
                                 mode !== "nest" &&
                                 !(mode === "part" && partPanel !== "process")
@@ -3395,13 +3356,12 @@ export default function App() {
                                     ? {
                                         tabMode: "manual" as const,
                                         tabs: [
-                                          ...(target.tabs ?? []),
+                                          ...(target.tabMode === "manual" ? target.tabs ?? [] : []),
                                           {
                                             position: nearest.fraction,
                                             width: Math.max(
-                                              0.1,
-                                              job.tabRules?.width ??
-                                                project.material.tabWidth,
+                                              0.01,
+                                              contourCutDefaults(p.process ?? project.material, project.tabRules, target.hole ? "holes" : "outer").width,
                                             ),
                                           },
                                         ],
@@ -3426,8 +3386,7 @@ export default function App() {
                                 if (tool === "entry") setTool("select");
                                 return;
                               }
-                              if (tool === "pen" || e.altKey || e.button === 1)
-                                return;
+                              if (tool === "pen") return;
                               e.stopPropagation();
                               e.preventDefault();
                               setSelected(p.id);
@@ -3452,6 +3411,7 @@ export default function App() {
                                 p.id === selected ? "#e7a66c22" : "#7d9ba014"
                               }
                               fillRule="evenodd"
+                              pointerEvents={definition && (tool === "tabs" || tool === "entry") ? "none" : undefined}
                               stroke={p.id === selected ? "#f5b174" : "#a9c6cb"}
                               strokeWidth={p.id === selected ? 0.7 : 0.45}
                               vectorEffect="non-scaling-stroke"
@@ -3459,6 +3419,15 @@ export default function App() {
                                 strokeWidth: p.id === selected ? 1.8 : 1.2,
                               }}
                             />
+                            {definition && partPanel === "cuts" && (
+                              <path
+                                data-layer="contour-hit-area"
+                                d={contours.filter(c => c.closed || tool === "select").map(c =>
+                                  `M${c.points.map(v => `${v.x},${v.y}`).join(" L")}${c.closed ? " Z" : ""}`).join(" ")}
+                                fill="none" stroke="transparent" strokeWidth={16}
+                                vectorEffect="non-scaling-stroke" pointerEvents="stroke"
+                              />
+                            )}
                             {!showCutPreview && showFileLabels ? (
                               <text
                                 className="part-label"
@@ -3545,6 +3514,7 @@ export default function App() {
                         ? project.parts.map((p) => (
                             <PartCutHandles
                               key={p.id}
+                              placing={tool === "tabs" || tool === "entry"}
                               part={p}
                               project={project}
                               preview={preview as ReturnType<typeof plan>}

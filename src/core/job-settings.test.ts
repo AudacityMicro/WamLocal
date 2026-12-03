@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { newJob, jobSchema, sheetProject, viewProject, readJob } from "./job";
 import { setJobMaterial, setPartMaterial, editView, nestJob } from "./job-ops";
-import { makePart, rectangle } from "./model";
+import { makePart, rectangle, tabRulesPatchSchema } from "./model";
+import { materialTabDefaults } from "./setting-defaults";
 import { plan, distance } from "./geometry";
 import { defaultTabWidth } from "./tab-defaults";
 import { unitFormat } from "../ui/display-units";
@@ -11,6 +12,8 @@ import {
 } from "./material-library";
 import { materialPresets } from "./material-presets";
 import { planForPosting } from "./postprocessor";
+import { processClearance } from "./nesting-search";
+import { editableTabs } from "./part-cut-handles";
 
 function fixture() {
   const j = newJob();
@@ -51,6 +54,113 @@ const tabLength = (j: ReturnType<typeof fixture>) =>
     .reduce((sum, m) => sum + distance(m.from, m.to), 0);
 
 describe("shared job material, sheets and tabs", () => {
+  it("round-trips independent role settings and uses them in both the editor and posting", () => {
+    const job = fixture();
+    job.tabRules!.holes = {
+      count: 0,
+      width: 0.25,
+      lead: 1,
+      leadStyle: "straight",
+      leadInOverlap: 0.15,
+      leadOutOverlap: 0.3,
+    };
+    job.tabRules!.outer = {
+      count: 3,
+      width: 0.7,
+      lead: 2.5,
+      leadStyle: "arc",
+      leadInOverlap: 0.4,
+      leadOutOverlap: 0.2,
+    };
+    const saved = readJob(JSON.parse(JSON.stringify(job)));
+    for (const project of [
+      viewProject(saved, { kind: "part", id: job.parts[0].id }),
+      sheetProject(saved, job.sheets[0].id),
+    ]) {
+      const posted = planForPosting(project);
+      const hole = posted.contourPlans.find((c) => c.contour.hole)!;
+      const outer = posted.contourPlans.find((c) => !c.contour.hole)!;
+      expect(hole.process).toMatchObject({
+        tabCount: 0,
+        tabWidth: 0.25,
+        lead: 1,
+        leadStyle: "straight",
+        leadInOverlap: 0.15,
+        leadOutOverlap: 0.3,
+      });
+      expect(outer.process).toMatchObject({
+        tabCount: 3,
+        tabWidth: 0.7,
+        lead: 2.5,
+        leadStyle: "arc",
+        leadInOverlap: 0.4,
+        leadOutOverlap: 0.2,
+      });
+      expect(hole.moves.some((m) => m.kind === "tab")).toBe(false);
+      expect(editableTabs(project.parts[0], 0, posted)).toHaveLength(3);
+      const holeEntry = posted.operations.find((op) => op.contourIndex === 1)!;
+      expect(distance(holeEntry.start, holeEntry.entry)).toBeCloseTo(1);
+      expect(processClearance(project.parts[0], project)).toBe(
+        2.5 + project.stock.spacing / 2,
+      );
+    }
+  });
+  it("inherits old shared fields independently and respects explicit contour settings", () => {
+    const j = fixture();
+    j.tabRules!.outer = { width: 1.2, count: 0, lead: 3, leadStyle: "arc" };
+    j.tabRules!.minHoleArea = 0;
+    Object.assign(j.parts[0].contours[0], {
+      lead: 0,
+      leadStyle: "straight",
+      tabMode: "manual",
+      tabs: [{ position: 0.3, width: 0.8 }],
+    });
+    const posted = planForPosting(sheetProject(j, j.sheets[0].id));
+    const outer = posted.contourPlans.find((c) => !c.contour.hole)!;
+    const hole = posted.contourPlans.find((c) => c.contour.hole)!;
+    expect(hole.process).toMatchObject({ tabWidth: 0.5, tabCount: 2, lead: 0 });
+    expect(outer.process).toMatchObject({ lead: 0, leadStyle: "straight" });
+    const gap = outer.moves.find((m) => m.kind === "tab")!;
+    expect(distance(gap.from, gap.to)).toBeCloseTo(0.8);
+  });
+  it("starts all factory presets and both machines at 4 in² and preserves a saved zero", () => {
+    const { materials } = initialMaterialLibrary();
+    expect(
+      new Set(materials.map((m) => materialTabDefaults(m).minHoleArea)),
+    ).toEqual(new Set([2580.64]));
+    for (const machine of ["desktop", "pro"] as const) {
+      const job = newJob(machine);
+      expect(job.tabRules!.minHoleArea).toBe(2580.64);
+      const preset = materials.find((m) => m.machine === machine)!;
+      const next = setJobMaterial(job, {
+        ...preset,
+        settingDefaults: { "tabs.minHoleArea": 0 },
+      });
+      expect(readJob(next).tabRules!.minHoleArea).toBe(0);
+      expect(tabRulesPatchSchema.parse({ count: 3 })).toEqual({ count: 3 });
+    }
+  });
+  it("starts automatic hole tabs at the 2-by-2 inch boundary in the posted plan", () => {
+    const j = fixture();
+    j.tabRules = newJob().tabRules;
+    j.parts[0].contours = [
+      rectangle(250, 80),
+      ...[50.79, 50.8, 50.81].map((w, i) => ({
+        ...rectangle(w, 50.8),
+        hole: true,
+        points: rectangle(w, 50.8).points.map((p) => ({
+          x: p.x + 10 + i * 70,
+          y: p.y + 10,
+        })),
+      })),
+    ];
+    const { contourPlans } = planForPosting(sheetProject(j, j.sheets[0].id));
+    const tabbed = contourPlans
+      .filter((c) => c.moves.some((m) => m.kind === "tab"))
+      .map((c) => c.contourIndex)
+      .sort();
+    expect(tabbed).toEqual([0, 2, 3]);
+  });
   it("updates every part/sheet without moving placements and normalizes added sheets", () => {
     const j = fixture();
     j.sheets.push({
@@ -116,6 +226,17 @@ describe("shared job material, sheets and tabs", () => {
     j.tabRules!.maxPartArea = 500;
     j.sheets[0].placements[0].scale = 2;
     expect(tabLength(j)).toBe(0);
+  });
+  it("can disable an inherited part-area limit for holes independently of the perimeter", () => {
+    const j = fixture();
+    j.tabRules!.minHoleArea = 0;
+    j.tabRules!.maxPartArea = 380;
+    j.tabRules!.holes = { maxPartArea: null };
+    const posted = planForPosting(sheetProject(j, j.sheets[0].id));
+    const tabbed = posted.contourPlans.filter((c) =>
+      c.moves.some((m) => m.kind === "tab"),
+    );
+    expect(tabbed.map((c) => c.contourIndex)).toEqual([1]);
   });
   it("retains manual tabs as explicit overrides and shares rules with posting", () => {
     const j = fixture();

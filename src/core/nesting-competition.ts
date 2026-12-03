@@ -1,13 +1,20 @@
-import { rotationAngles } from "./advanced-nesting";
+import { occupiedFootprint, rotationAngles } from "./advanced-nesting";
 import {
   definitionContours,
   materialsCompatible,
   sheetProject,
   type Job,
 } from "./job";
-import { nestJobDetailed, type NestingProgress } from "./job-nesting";
+import type { NestingProgress } from "./job-nesting";
+import {
+  searchBaseline,
+  type RunBaseline,
+  type Workspace,
+  type Progress,
+} from "./nesting-baseline";
 import { id, type Part, type Project } from "./model";
 import { nestingFootprint, packSheet } from "./nesting";
+import { bounds } from "./geometry";
 import {
   layoutMetrics,
   newSearchSeed,
@@ -15,7 +22,6 @@ import {
   searchBudget,
   searchSettings,
 } from "./nesting-search";
-import { nestSheetDetailed } from "./sheet-nesting";
 
 export const engines = ["PackingSolver", "Sparrow", "OR-Tools"] as const;
 export type Engine = (typeof engines)[number];
@@ -24,22 +30,44 @@ export type Problem = {
   height: number;
   bins: number;
   seed: number;
-  groups: { polygon: number[][]; angles: number[]; count: number }[];
+  objective?: "compact" | "width" | "height";
+  completeSets?: boolean;
+  groups: {
+    polygon: number[][];
+    holes?: number[][][];
+    angles: number[];
+    count: number;
+    setKey?: string;
+  }[];
 };
-export type EngineReply = { rows?: number[][]; error?: string };
+export type EngineReply = {
+  rows?: number[][];
+  alternatives?: number[][][];
+  error?: string;
+  workers?: number;
+};
+export type RunCandidate = (
+  problem: Problem,
+  deadline: number,
+) => Promise<EngineReply>;
 export type RunEngine = (
   name: Engine,
   problem: Problem,
   deadline: number,
+  workers?: number,
 ) => Promise<EngineReply>;
-type Workspace = Job | Project;
-type Progress = (progress: NestingProgress, checkpoint?: Workspace) => void;
 const isJob = (v: Workspace): v is Job => "sheets" in v;
 
 function prepare(value: Workspace, rotate: boolean, seed: number) {
   const cfg = searchSettings(value.nesting);
   const template = isJob(value) ? value.sheets[0] : undefined;
-  const project = isJob(value) ? sheetProject(value, template!.id) : value;
+  // Preparation only needs sheet settings. Requested copies are expanded below.
+  const project = isJob(value)
+    ? sheetProject(
+        { ...value, sheets: [{ ...template!, placements: [] }] },
+        template!.id,
+      )
+    : value;
   const unsupported =
     project.stock.outline ||
     project.stock.exclusions?.length ||
@@ -114,6 +142,8 @@ function prepare(value: Workspace, rotate: boolean, seed: number) {
     width,
     height,
     seed,
+    objective: cfg.objective,
+    completeSets: cfg.completeSets,
     bins: isJob(value)
       ? Math.min(
           count,
@@ -138,16 +168,24 @@ function prepare(value: Workspace, rotate: boolean, seed: number) {
     if (i === undefined) {
       // Native engines rotate an already tessellated offset. Allow for rounding
       // differences when the final validator offsets the rotated source geometry.
-      const polygon = nestingFootprint(
-        { ...p, rotation: 0 },
+      const [polygon, ...holes] = occupiedFootprint(
+        { ...p, x: 0, y: 0, rotation: 0 },
         clearance + 0.02,
-      ).map((v) => [v.x, v.y]);
-      vertices += polygon.length;
+        cfg.insideHoles,
+      ).map((path) => path.map((v) => [v.x, v.y]));
+      vertices +=
+        polygon.length + holes.reduce((sum, path) => sum + path.length, 0);
       if (vertices > 40_000) return;
       i = groups.length;
       indices.set(key, i);
       groups.push([]);
-      problem.groups.push({ polygon, angles, count: 0 });
+      problem.groups.push({
+        polygon,
+        holes,
+        angles,
+        count: 0,
+        setKey: p.definitionId ?? p.id,
+      });
     }
     groups[i].push(p);
     problem.groups[i].count++;
@@ -220,37 +258,58 @@ function candidate(value: Workspace, setup: Prepared, rows: number[][]) {
   }
   const used = packed.filter((parts) => parts.length);
   if (!used.length) throw Error("No usable placements");
-  if (!isJob(value)) return { ...value, parts: used[0] };
+  const metrics = scoreParts(used, cfg.objective);
+  if (!isJob(value)) return { value: { ...value, parts: used[0] }, metrics };
   return {
-    ...value,
-    sheets: Array.from(
-      { length: Math.max(value.sheets.length, used.length) },
-      (_, i) => ({
-        ...(value.sheets[i] ?? {
-          ...value.sheets[0],
-          id: id(),
-          name: `Sheet ${i + 1}`,
+    metrics,
+    value: {
+      ...value,
+      sheets: Array.from(
+        { length: Math.max(value.sheets.length, used.length) },
+        (_, i) => ({
+          ...(value.sheets[i] ?? {
+            ...value.sheets[0],
+            id: id(),
+            name: `Sheet ${i + 1}`,
+          }),
+          placements: (used[i] ?? []).map((p) => ({
+            id: p.id,
+            partId: p.definitionId!,
+            x: p.x,
+            y: p.y,
+            rotation: p.rotation,
+            scale: p.scale,
+          })),
         }),
-        placements: (used[i] ?? []).map((p) => ({
-          id: p.id,
-          partId: p.definitionId!,
-          x: p.x,
-          y: p.y,
-          rotation: p.rotation,
-          scale: p.scale,
-        })),
-      }),
-    ),
+      ),
+    },
   };
 }
 
 function score(value: Workspace) {
-  const sheets = isJob(value)
-    ? value.sheets
-        .filter((s) => s.placements.length)
-        .map((s) => sheetProject(value, s.id).parts)
-    : [value.parts];
   const objective = searchSettings(value.nesting).objective;
+  if (!isJob(value)) return scoreParts([value.parts], objective);
+  const definitions = new Map(value.parts.map((p) => [p.id, p]));
+  const geometry = new Map<string, Part>();
+  const sheets = value.sheets.map((sheet) =>
+    sheet.placements.flatMap((placement) => {
+      const def = definitions.get(placement.partId)!;
+      if (!def.contours.length) return [];
+      let part = geometry.get(def.id);
+      if (!part) {
+        part = { ...def, contours: definitionContours(def) };
+        geometry.set(def.id, part);
+      }
+      return [{ ...part, ...placement }];
+    }),
+  );
+  return scoreParts(sheets, objective);
+}
+
+function scoreParts(
+  sheets: Part[][],
+  objective: ReturnType<typeof searchSettings>["objective"],
+) {
   const metrics = sheets.map((parts) => layoutMetrics(parts, objective));
   return {
     placed: sheets.reduce((n, ps) => n + ps.length, 0),
@@ -260,18 +319,62 @@ function score(value: Workspace) {
   };
 }
 type Score = ReturnType<typeof score>;
-function better(a: Score, b: Score) {
-  return a.placed !== b.placed
-    ? a.placed > b.placed
-    : a.sheets !== b.sheets
-      ? a.sheets < b.sheets
-      : a.footprint < b.footprint - 1e-6;
+function compareScore(a: Score, b: Score) {
+  return (
+    b.placed - a.placed ||
+    a.sheets - b.sheets ||
+    (Math.abs(a.footprint - b.footprint) <= 1e-6
+      ? 0
+      : a.footprint - b.footprint)
+  );
 }
+
+// For one unplaced part, translation cannot change the objective. A validated
+// pose attaining the minimum over every permitted angle proves optimality.
+function singlePartOptimum(job: Job, setup: Prepared) {
+  if (setup.copies.length !== 1 || job.sheets.some((s) => s.placements.length))
+    return;
+  const part = setup.copies[0],
+    angles = setup.problem.groups[0].angles;
+  if (
+    angles.length * part.contours.reduce((n, c) => n + c.points.length, 0) >
+    150_000
+  )
+    return;
+  let lowest = Infinity,
+    rotation = part.rotation;
+  const objective = searchSettings(job.nesting).objective;
+  for (const angle of angles) {
+    const { score } = layoutMetrics([{ ...part, rotation: angle }], objective);
+    if (score < lowest) {
+      lowest = score;
+      rotation = angle;
+    }
+  }
+  const b = bounds(
+    nestingFootprint(
+      { ...part, rotation },
+      processClearance(part, setup.project),
+    ),
+  );
+  if (b.width > setup.problem.width || b.height > setup.problem.height) return;
+  try {
+    return candidate(job, setup, [[0, 0, -b.x, -b.y, rotation]]);
+  } catch {
+    // Boundary rounding may rule out this pose. Run the full search.
+    return;
+  }
+}
+
 export async function compete(
   value: Workspace,
   rotateArg?: boolean,
   onProgress?: Progress,
   run?: RunEngine,
+  runScanline?: RunCandidate,
+  runBeam?: RunCandidate,
+  runBaseline?: RunBaseline,
+  runSkyline?: RunCandidate,
 ) {
   const start = Date.now(),
     cfg = searchSettings(value.nesting),
@@ -287,18 +390,74 @@ export async function compete(
     );
   const seed = newSearchSeed();
   const setup =
-    run && cfg.method === "auto" ? prepare(value, rotate, seed) : undefined;
-  const participants =
+    (run || runScanline || runBeam || runSkyline) && cfg.method === "auto"
+      ? prepare(value, rotate, seed)
+      : undefined;
+  const exact =
+    setup && isJob(value) ? singlePartOptimum(value, setup) : undefined;
+  if (exact) {
+    const method = "Exact orientation search";
+    const layout = { ...exact.value, nesting: { ...cfg, seed } };
+    const elapsedMs = Date.now() - start;
+    const stats = {
+      placed: 1,
+      total: 1,
+      elapsedMs,
+      budgetMs: budget.initialMs,
+      capMs: budget.capMs,
+      extensions: 0,
+    };
+    onProgress?.(
+      {
+        ...stats,
+        phase: "Optimal orientation found",
+        sheets: 1,
+        pass: 1,
+        methodsDone: 1,
+        methodsTotal: 1,
+      },
+      layout,
+    );
+    return {
+      value: layout,
+      report: {
+        ...stats,
+        method,
+        winner: method,
+        bestMethods: [method],
+        seed,
+        passes: 1,
+        timedOut: false,
+        reason: "complete",
+        unplaced: [] as { partId?: string; name?: string; quantity: number }[],
+        trials: [
+          {
+            name: method,
+            status: "valid",
+            placed: 1,
+            sheets: 1,
+            measure: exact.metrics.measure,
+            workers: 1,
+          },
+        ],
+      },
+    };
+  }
+  const participants: Promise<EngineReply & { name: string }>[] =
     setup && run
       ? engines.map(async (name) => {
-          if (
-            name === "OR-Tools" &&
-            setup.problem.groups.reduce(
+          if (name === "OR-Tools") {
+            const combinations = setup.problem.groups.reduce(
               (n, g) => n + g.count * g.angles.length,
               0,
-            ) > 4000
-          )
-            return { name, error: "Rectangle model exceeds search size" };
+            );
+            if (combinations > 4000)
+              return {
+                name,
+                error: `Skipped · ${combinations.toLocaleString("en-US")} copy–rotation combinations exceed this method’s 4,000 limit`,
+                workers: 0,
+              };
+          }
           try {
             return { name, ...(await run(name, setup.problem, deadline)) };
           } catch (error) {
@@ -306,80 +465,203 @@ export async function compete(
           }
         })
       : [];
-  const baseline = isJob(value)
-    ? (() => {
-        const { job, ...report } = nestJobDetailed(value, rotate, {
-          onProgress,
-          seed,
+  for (const [name, solve] of [
+    ["Scanline", runScanline],
+    ["Beam", runBeam],
+    ["Skyline", runSkyline],
+  ] as const) {
+    if (!setup || !solve) continue;
+    participants.push(
+      (async () => {
+        try {
+          return { name, ...(await solve(setup.problem, deadline)) };
+        } catch (error) {
+          return { name, error: String(error) };
+        }
+      })(),
+    );
+  }
+  // Validation can accept another worker's result while the sheet search is
+  // still packing. Keep every emitted checkpoint at least as good as the last.
+  let checkpointScore: Score | undefined;
+  const methodsTotal = participants.length + 1;
+  let methodsDone = 0;
+  let live: NestingProgress = {
+    phase: participants.length
+      ? "Comparing nesting methods"
+      : "Searching sheet layouts",
+    placed: 0,
+    total: budget.copies,
+    sheets: 0,
+    pass: 0,
+    elapsedMs: 0,
+    budgetMs: budget.initialMs,
+    capMs: budget.capMs,
+    extensions: 0,
+  };
+  const publish = (
+    p: NestingProgress,
+    checkpoint?: Workspace,
+    metrics?: Score,
+  ) => {
+    if (!onProgress) return;
+    live = { ...p, methodsDone, methodsTotal };
+    if (checkpoint) {
+      const s = metrics ?? score(checkpoint);
+      if (!checkpointScore || compareScore(s, checkpointScore) <= 0) {
+        checkpointScore = s;
+        onProgress(
+          {
+            ...live,
+            placed: s.placed,
+            sheets: s.sheets,
+            elapsedMs: Date.now() - start,
+          },
+          checkpoint,
+        );
+        return;
+      }
+    }
+    onProgress({
+      ...live,
+      placed: checkpointScore?.placed ?? p.placed,
+      sheets: checkpointScore?.sheets ?? p.sheets,
+      elapsedMs: Date.now() - start,
+    });
+  };
+  publish(live);
+  const results = participants.map(async (task) => {
+    const { name, rows, alternatives, workers, error } = await task;
+    let layout: ReturnType<typeof candidate> | undefined;
+    let status = error ?? "No layout returned";
+    for (const proposal of [rows, ...(alternatives ?? [])]) {
+      if (!proposal?.length) continue;
+      try {
+        const trial = candidate(value, setup!, proposal);
+        if (!layout || compareScore(trial.metrics, layout.metrics) < 0)
+          layout = trial;
+      } catch (e) {
+        status = (e as Error).message;
+      }
+    }
+    methodsDone++;
+    if (layout) status = "valid";
+    if (
+      layout &&
+      onProgress &&
+      (!checkpointScore || compareScore(layout.metrics, checkpointScore) < 0)
+    ) {
+      publish(
+        { ...live, phase: name + " improved the layout" },
+        { ...layout.value, nesting: { ...cfg, seed } },
+        layout.metrics,
+      );
+    } else publish(live);
+    return { name, layout, status, workers };
+  });
+  const reportProgress =
+    onProgress &&
+    (participants.length
+      ? publish
+      : (p: NestingProgress, checkpoint?: Workspace) => {
+          live = { ...p, methodsDone, methodsTotal };
+          onProgress(live, checkpoint);
         });
-        return { value: job, report };
-      })()
-    : nestSheetDetailed(value, rotate, onProgress, seed);
+  const baseline = runBaseline
+    ? await runBaseline(value, rotate, seed, reportProgress).catch(() =>
+        searchBaseline(
+          value,
+          rotate,
+          seed,
+          reportProgress,
+          start + budget.initialMs,
+        ),
+      )
+    : searchBaseline(value, rotate, seed, reportProgress);
   let best: Workspace = baseline.value,
-    winner = "Built-in";
+    winner = baseline.report.method;
   const trials: {
     name: string;
     status: string;
+    workers?: number;
     placed?: number;
     sheets?: number;
     measure?: number;
   }[] = [];
-  if (!participants.length)
-    return { ...baseline, report: { ...baseline.report, winner, trials } };
   let bestScore = score(best);
+  methodsDone++;
+  if (
+    participants.length &&
+    bestScore.placed &&
+    (!checkpointScore || compareScore(bestScore, checkpointScore) < 0)
+  )
+    publish(live, best, bestScore);
+  else publish(live);
+  const scores = new Map([[winner, bestScore]]);
   trials.push({
     name: winner,
     status: "valid",
     placed: bestScore.placed,
     sheets: bestScore.sheets,
     measure: bestScore.measure,
+    workers: 1,
   });
-  const progress = (phase: string) =>
-    onProgress?.(
-      {
-        phase,
-        placed: bestScore.placed,
-        total: baseline.report.total,
-        sheets: bestScore.sheets,
-        pass: baseline.report.passes,
-        elapsedMs: Date.now() - start,
-        budgetMs: baseline.report.budgetMs,
-        capMs: budget.capMs,
-        extensions: baseline.report.extensions,
-      },
-      best,
-    );
-  progress("Comparing nesting engines");
-  // Process results as engines finish, so Stop and keep best includes validated challengers.
-  const pending = new Map(
-    participants.map((p, i) => [i, p.then((reply) => ({ i, reply }))]),
-  );
-  while (pending.size) {
-    const { i, reply } = await Promise.race(pending.values());
-    pending.delete(i);
-    try {
-      if (!("rows" in reply) || !reply.rows?.length)
-        throw Error(reply.error ?? "No layout returned");
-      const trial = candidate(value, setup!, reply.rows);
-      const s = score(trial);
-      trials.push({
-        name: reply.name,
-        status: "valid",
-        placed: s.placed,
-        sheets: s.sheets,
-        measure: s.measure,
-      });
-      if (better(s, bestScore)) {
-        best = { ...trial, nesting: baseline.value.nesting };
-        bestScore = s;
-        winner = reply.name;
-        progress(`${winner} improved the layout`);
-      }
-    } catch (e) {
-      trials.push({ name: reply.name, status: (e as Error).message });
+  // Fair, repeatable tie selection using the search seed, independent of worker
+  // completion order. A fully retained input layout avoids needless movement.
+  const tieOrder = [
+    ...new Set([winner, ...engines, "Scanline", "Beam", "Skyline"]),
+  ].sort();
+  let random = seed;
+  for (let i = tieOrder.length - 1; i > 0; i--) {
+    random = (Math.imul(random, 1664525) + 1013904223) >>> 0;
+    const j = Math.floor((random / 0x100000000) * (i + 1));
+    [tieOrder[i], tieOrder[j]] = [tieOrder[j], tieOrder[i]];
+  }
+  for (const { name, status, workers, layout } of await Promise.all(results)) {
+    if (!layout) {
+      trials.push({ name, status, workers });
+      continue;
+    }
+    const s = layout.metrics;
+    scores.set(name, s);
+    trials.push({
+      name,
+      status,
+      workers,
+      placed: s.placed,
+      sheets: s.sheets,
+      measure: s.measure,
+    });
+    const order = compareScore(s, bestScore);
+    if (
+      order < 0 ||
+      (order === 0 &&
+        winner !== "Existing layout" &&
+        tieOrder.indexOf(name) < tieOrder.indexOf(winner))
+    ) {
+      best = { ...layout.value, nesting: baseline.value.nesting };
+      bestScore = s;
+      winner = name;
     }
   }
   const counts = new Map<string, number>();
+  trials.sort((a, b) => {
+    const left = scores.get(a.name),
+      right = scores.get(b.name);
+    const order =
+      left && right
+        ? compareScore(left, right)
+        : Number(!!right) - Number(!!left);
+    return order || a.name.localeCompare(b.name);
+  });
+  const bestMethods = bestScore.placed
+    ? trials
+        .filter((t) => {
+          const s = scores.get(t.name);
+          return s && compareScore(s, bestScore) === 0;
+        })
+        .map((t) => t.name)
+    : [];
   if (isJob(best))
     for (const s of best.sheets)
       for (const p of s.placements)
@@ -402,6 +684,8 @@ export async function compete(
           : baseline.report.reason,
       elapsedMs: Date.now() - start,
       winner,
+      method: winner,
+      bestMethods,
       trials,
     },
   };

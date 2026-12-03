@@ -1,6 +1,7 @@
 import Clipper from "clipper-lib";
 import { area, bounds, transformed } from "./geometry";
 import { polygonIntersectionArea, nestingFootprint } from "./nesting";
+import { pointInPaths } from "./path-math";
 import {
   processClearance,
   searchSettings,
@@ -23,21 +24,39 @@ function offset(points: Point[], d: number) {
   co.Execute(out, d * S);
   return out.map(up) as Point[][];
 }
-function occupied(p: Part, clearance: number, holes: boolean) {
+export function occupiedFootprint(p: Part, clearance: number, holes: boolean) {
   // Share SVGnest's boundary so different arc approximations cannot
   // invalidate a layout when it becomes a fixed placement in another pass.
-  if (!holes)
-    return [
-      nestingFootprint(p, clearance).map((v) => ({
-        x: v.x + p.x,
-        y: v.y + p.y,
-      })),
-    ];
   const paths: Point[][] = [
     nestingFootprint(p, clearance).map((v) => ({ x: v.x + p.x, y: v.y + p.y })),
   ];
-  for (const c of transformed(p))
-    if (c.closed && c.hole) paths.push(...offset(c.points, -clearance));
+  if (!holes) return paths;
+  const contours = transformed(p);
+  const positive = contours.filter(
+    (c) => !c.hole && c.closed && c.points.length,
+  );
+  const openBounds = contours
+    .filter((c) => !c.closed && c.points.length)
+    .map((c) => bounds(c.points));
+  for (const c of contours) {
+    if (!c.closed || !c.hole) continue;
+    // An aperture containing a retained island or crossed by open geometry
+    // cannot be offered as an empty pocket. Keep that aperture reserved.
+    if (positive.some((other) => pointInPaths([c.points], other.points[0])))
+      continue;
+    const b = bounds(c.points);
+    if (
+      openBounds.some(
+        (q) =>
+          q.x - clearance <= b.x + b.width &&
+          q.x + q.width + clearance >= b.x &&
+          q.y - clearance <= b.y + b.height &&
+          q.y + q.height + clearance >= b.y,
+      )
+    )
+      continue;
+    paths.push(...offset(c.points, -clearance));
+  }
   return paths;
 }
 function outside(paths: Point[][], allowed: Point[][]) {
@@ -84,11 +103,26 @@ export function advancedPack(
     { x: 0, y: project.stock.height },
   ];
   const edge = project.stock.margin - spacing;
-  const allowed = offset(project.stock.outline ?? outer, -edge).concat(
-    ...(project.stock.exclusions ?? []).map((p) => offset(p, edge)),
-  );
+  const irregularStock =
+    project.stock.outline || project.stock.exclusions?.length;
+  const allowed = irregularStock
+    ? offset(project.stock.outline ?? outer, -edge).concat(
+        ...(project.stock.exclusions ?? []).map((p) => offset(p, edge)),
+      )
+    : [];
   const locked = project.parts.filter((p) => p.locked),
     free = project.parts.filter((p) => !p.locked);
+  const contourIds = new Map<Part["contours"], number>();
+  const signatures = new Map<string, number>();
+  for (const p of project.parts) {
+    if (contourIds.has(p.contours)) continue;
+    const signature = JSON.stringify(
+      p.contours.map(({ points, closed, hole }) => ({ points, closed, hole })),
+    );
+    let id = signatures.get(signature);
+    if (id === undefined) signatures.set(signature, (id = signatures.size));
+    contourIds.set(p.contours, id);
+  }
   let allowHoles = cfg.insideHoles;
   if (allowHoles) {
     const holeDiagonal = Math.max(
@@ -107,7 +141,7 @@ export function advancedPack(
       Infinity,
       ...project.parts.map((p) => {
         const key = JSON.stringify([
-          p.contours,
+          contourIds.get(p.contours),
           p.scale,
           p.rotationPolicy,
           p.rotation,
@@ -131,22 +165,10 @@ export function advancedPack(
     );
     allowHoles = holeDiagonal > 0 && minimumSide <= holeDiagonal + 0.0002;
   }
-  const geometryKeys = new Map(
-    project.parts.map((p) => [
-      p.id,
-      JSON.stringify(
-        p.contours.map((c) => ({
-          points: c.points,
-          closed: c.closed,
-          hole: c.hole,
-        })),
-      ),
-    ]),
-  );
   const cache = new Map<string, Point[][]>();
   const footprints = (p: Part) => {
     const key = [
-      geometryKeys.get(p.id),
+      contourIds.get(p.contours),
       p.rotation,
       p.scale,
       clearance(p),
@@ -154,7 +176,7 @@ export function advancedPack(
     ].join("|");
     let fp = cache.get(key);
     if (!fp) {
-      fp = occupied({ ...p, x: 0, y: 0 }, clearance(p), allowHoles);
+      fp = occupiedFootprint({ ...p, x: 0, y: 0 }, clearance(p), allowHoles);
       cache.set(key, fp);
     }
     return p.x || p.y
@@ -169,8 +191,6 @@ export function advancedPack(
     a.x + a.width > b.x + 1e-6 &&
     a.y < b.y + b.height - 1e-6 &&
     a.y + a.height > b.y + 1e-6;
-  const irregularStock =
-    project.stock.outline || project.stock.exclusions?.length;
   const insideRectangle = (b: ReturnType<typeof bounds>) =>
     b.x >= edge - 1e-5 &&
     b.y >= edge - 1e-5 &&
@@ -389,7 +409,7 @@ export function advancedPack(
   return {
     parts: best,
     unplaced: project.parts.filter((p) => !best.some((b) => b.id === p.id)),
-    provider: "SVGnest geometry / constrained multi-start search",
+    provider: free.length ? "Contour contact search" : "Existing layout",
     timedOut: Date.now() >= deadline,
   };
 }

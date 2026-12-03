@@ -8,6 +8,7 @@ import {
   partDefinitionSchema,
   sheetSchema,
   sheetProject,
+  sheetCutPicks,
   viewProject,
   placedCount,
   type Job,
@@ -19,8 +20,10 @@ import {
   rectangle,
   circle,
   contourSchema,
+  cutOrderSchema,
+  cutPicksSchema,
   pointSchema,
-  tabRulesSchema,
+  tabRulesPatchSchema,
   nestingSchema,
 } from "../core/model";
 import {
@@ -33,6 +36,7 @@ import {
 import {
   newPartDefaults,
   newContourDefaults,
+  materialTabDefaults,
   matchingDefaultMaterial,
   saveSettingDefault,
   resolveSettingDefault,
@@ -213,7 +217,7 @@ export function registerWorkbenchTools(server: McpServer, c: Context) {
   );
   server.tool(
     "configure_job",
-    "Change name/automatic naming, machine, material, shared stock size/spacing/origin, job tabs, lead-ins or nesting. Partial fields preserve other settings. Changing machine applies matching profiles; selecting material must match the resulting machine.",
+    "Change job naming, machine, material, stock, origin, nesting or cut order. Set tabRules.holes and tabRules.outer independently for tab width/count, lead length/shape and overlaps. minHoleArea and maxPartArea are in square millimetres. Use edit_part to set part priorities.",
     {
       file,
       name: z.string().min(1).optional(),
@@ -223,7 +227,8 @@ export function registerWorkbenchTools(server: McpServer, c: Context) {
       stock: sheetSchema.shape.stock.partial().optional(),
       workOrigin: sheetSchema.shape.workOrigin.optional(),
       workOriginReference: sheetSchema.shape.workOriginReference.optional(),
-      tabRules: tabRulesSchema.partial().optional(),
+      tabRules: tabRulesPatchSchema.optional(),
+      cutOrder: cutOrderSchema.optional(),
       lead: z.number().min(0).max(30).optional(),
       leadStyle: z.enum(["arc", "straight"]).optional(),
       nesting: nestingSchema.partial().optional(),
@@ -244,14 +249,18 @@ export function registerWorkbenchTools(server: McpServer, c: Context) {
           if (a.automaticName !== undefined)
             job = { ...job, nameMode: a.automaticName ? "auto" : "manual" };
           const active = job.sheets[0].materialId;
+          const currentRules = job.tabRules ?? materialTabDefaults(job.materials.find(m => m.id === active)!);
           return jobSchema.parse({
             ...job,
             sharedSetup: true,
+            cutOrder: a.cutOrder ?? job.cutOrder,
             nesting: a.nesting ? { ...job.nesting, ...a.nesting } : job.nesting,
             tabRules: a.tabRules
               ? {
-                  ...job.tabRules,
+                  ...currentRules,
                   ...a.tabRules,
+                  holes: a.tabRules.holes ? { ...currentRules.holes, ...a.tabRules.holes } : currentRules.holes,
+                  outer: a.tabRules.outer ? { ...currentRules.outer, ...a.tabRules.outer } : currentRules.outer,
                   ...(a.tabRules.width !== undefined &&
                   a.tabRules.automaticWidth === undefined
                     ? { automaticWidth: false }
@@ -277,6 +286,23 @@ export function registerWorkbenchTools(server: McpServer, c: Context) {
           });
         }),
       ),
+  );
+  server.tool(
+    "set_sheet_cut_picks",
+    "Set the cut sequence for one sheet by listing placed contour references in click order. Use placement IDs and zero-based contour indexes from read_job. An empty list clears the picks. configure_job cutOrder=pick-order activates them.",
+    { file, sheetId: key, picks: cutPicksSchema },
+    async ({ file, sheetId, picks }) =>
+      c.serial(() => mutate(file, (job) => {
+        const sheet = job.sheets.find((s) => s.id === sheetId);
+        if (!sheet) throw Error("Unknown sheet");
+        const cutPicks = sheetCutPicks(job, { ...sheet, cutPicks: picks });
+        if (cutPicks.length !== picks.length)
+          throw Error("Each pick must identify a different contour on this sheet.");
+        return jobSchema.parse({
+          ...job,
+          sheets: job.sheets.map((s) => s.id === sheetId ? { ...s, cutPicks } : s),
+        });
+      })),
   );
   server.tool(
     "create_part",
@@ -344,7 +370,7 @@ export function registerWorkbenchTools(server: McpServer, c: Context) {
   );
   server.tool(
     "edit_part",
-    "Patch part name, quantity, scale/rotation, grain policy, stock-to-leave and process overrides without replacing unrelated geometry. resetFields removes optional overrides.",
+    "Patch part name, quantity, scale/rotation, grain policy, stock-to-leave, cut priority and process overrides. In part-priority mode, lower cutPriority values go first. resetFields removes optional overrides.",
     {
       file,
       partId: key,
@@ -353,7 +379,7 @@ export function registerWorkbenchTools(server: McpServer, c: Context) {
         .omit({ id: true, materialId: true, contours: true, stepSource: true })
         .partial(),
       resetFields: z
-        .array(z.enum(["stockToLeave", "process", "rotationPolicy", "locked"]))
+        .array(z.enum(["stockToLeave", "process", "rotationPolicy", "locked", "cutPriority"]))
         .default([]),
     },
     async (a) =>
@@ -385,7 +411,7 @@ export function registerWorkbenchTools(server: McpServer, c: Context) {
       partId: key,
       action: z.enum(["add", "update", "delete"]),
       contourIndex: z.number().int().nonnegative().optional(),
-      changes: contourSchema.partial().optional(),
+      changes: contourSchema.partial().extend({ hole: z.boolean().optional() }).optional(),
       resetFields: z
         .array(
           z.enum([
@@ -393,6 +419,7 @@ export function registerWorkbenchTools(server: McpServer, c: Context) {
             "tabMode",
             "tabs",
             "lead",
+            "leadStyle",
             "leadInOverlap",
             "leadOutOverlap",
             "startPosition",

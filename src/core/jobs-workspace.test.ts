@@ -271,13 +271,14 @@ describe("fill a sheet before advancing", () => {
         return {
           parts,
           unplaced: free.slice(1),
-          provider: "test candidate",
+          provider: fixed.length ? "Contour contact search" : "MaxRects",
           timedOut: free.length > 1,
         };
       });
     try {
       const result = nestJobDetailed(j);
       expect(result.placed).toBe(4);
+      expect(result.method).toBe("Contour contact search + MaxRects");
       expect(result.job.sheets).toHaveLength(1);
       expect(calls).toHaveLength(4);
     } finally {

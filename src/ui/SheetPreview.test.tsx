@@ -85,6 +85,7 @@ async function fixture(
         onTransform={vi.fn()}
         onControls={vi.fn()}
         onShowPaths={vi.fn()}
+        onCutPicks={vi.fn()}
         onDuplicate={vi.fn()}
         onDelete={vi.fn()}
         onDeleteMany={deleteMany}

@@ -11,6 +11,7 @@ describe("physical tab widths", () => {
   it.each([0, 0.9652, 1.1])("adds kerf %s to both hole and outer automatic gaps", kerf => {
     const p = newProject();
     p.material = { ...p.material, kerf, tabWidth: 2, tabCount: 2, lead: 0 };
+    p.tabRules = { minHoleArea: 0, width: 2, count: 2, automaticWidth: false };
     p.parts = [makePart("plate", [rectangle(60, 40), { ...circle(8), hole: true }], 30, 30)];
     for (const cp of plan(p).contourPlans) {
       const gap = cp.moves.filter(m => m.kind === "tab").reduce((n, m) => n + distance(m.from, m.to), 0);

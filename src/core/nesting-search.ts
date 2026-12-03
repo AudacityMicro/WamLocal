@@ -1,5 +1,6 @@
 import type { Part, Project } from "./model";
 import { effectivePierceDiameter } from "./model";
+import { contourCutDefaults } from "./tab-defaults";
 import type { Job } from "./job";
 
 /** Generate one seed per search, including runs started through MCP. */
@@ -16,7 +17,14 @@ export function processClearance(p: Part, project: Project) {
       process.kerf / 2,
       effectivePierceDiameter(process) / 2,
       ...p.contours.map((c) =>
-        (c.cut ?? p.cut) === "centerline" ? 0 : (c.lead ?? process.lead),
+        (c.cut ?? p.cut) === "centerline"
+          ? 0
+          : (c.lead ??
+            contourCutDefaults(
+              base,
+              project.tabRules,
+              c.hole ? "holes" : "outer",
+            ).lead),
       ),
     ) +
     Math.max(0, p.stockToLeave ?? 0) +
@@ -97,9 +105,11 @@ export function searchBudget(value: Job | Project, rotate = true) {
 export function createSearchClock(
   budget: ReturnType<typeof searchBudget>,
   now = () => Date.now(),
+  deadline = Infinity,
 ) {
   const start = now();
-  let limit = budget.initialMs,
+  const ceiling = Math.min(budget.capMs, Math.max(0, deadline - start));
+  let limit = Math.min(budget.initialMs, ceiling),
     extensions = 0,
     lastExtendedAt = -1;
   return {
@@ -115,12 +125,12 @@ export function createSearchClock(
       if (
         !budget.automatic ||
         placed <= lastExtendedAt ||
-        limit >= budget.capMs ||
+        limit >= ceiling ||
         start + limit - now() > Math.max(1000, budget.initialMs * 0.15)
       )
         return false;
       limit = Math.min(
-        budget.capMs,
+        ceiling,
         limit + Math.max(2000, Math.min(15000, budget.initialMs * 0.5)),
       );
       extensions++;
@@ -174,9 +184,9 @@ export function orderParts(
   trial = 0,
   seed = 1,
 ) {
-  const metrics = new Map(parts.map((p) => [p.id, size(p)]));
-  const ranked = parts.map((p, i) => ({ p, i, m: metrics.get(p.id)! }));
-  if (order !== "input")
+  let out = [...parts];
+  if (order !== "input") {
+    const ranked = parts.map((p, i) => ({ p, i, m: size(p) }));
     ranked.sort((a, b) => {
       const score = (v: typeof a) =>
         order === "longest"
@@ -186,7 +196,8 @@ export function orderParts(
             : v.m.area || v.m.width * v.m.height;
       return score(b) - score(a) || a.i - b.i;
     });
-  const out = ranked.map((v) => v.p);
+    out = ranked.map((v) => v.p);
+  }
   if (trial === 1) return out.reverse();
   if (trial > 1) {
     let state = (seed + trial * 2654435761) >>> 0;
@@ -203,9 +214,46 @@ export function layoutMetrics(
   objective: ReturnType<typeof searchSettings>["objective"],
 ) {
   if (!parts.length) return { score: 0, measure: 0 };
-  const m = parts.map(size),
-    w = Math.max(...m.map((v) => v.maxX)) - Math.min(...m.map((v) => v.minX)),
-    h = Math.max(...m.map((v) => v.maxY)) - Math.min(...m.map((v) => v.minY));
+  // Only the envelope contributes to these objectives. Copies at the same
+  // orientation share the same extrema before placement translation.
+  type Extents = { left: number; right: number; top: number; bottom: number };
+  const cache = new Map<Part["contours"], Map<string, Extents>>();
+  let minX = Infinity,
+    minY = Infinity,
+    maxX = -Infinity,
+    maxY = -Infinity;
+  for (const p of parts) {
+    let variants = cache.get(p.contours);
+    if (!variants) cache.set(p.contours, (variants = new Map()));
+    const key = p.rotation + "/" + p.scale;
+    let extents = variants.get(key);
+    if (!extents) {
+      const a = (p.rotation * Math.PI) / 180,
+        cos = Math.cos(a),
+        sin = Math.sin(a);
+      let left = Infinity,
+        right = -Infinity,
+        top = Infinity,
+        bottom = -Infinity;
+      for (const c of p.contours)
+        for (const v of c.points) {
+          const x = p.scale * (v.x * cos - v.y * sin);
+          const y = p.scale * (v.x * sin + v.y * cos);
+          left = Math.min(left, x);
+          right = Math.max(right, x);
+          top = Math.min(top, y);
+          bottom = Math.max(bottom, y);
+        }
+      extents = { left, right, top, bottom };
+      variants.set(key, extents);
+    }
+    minX = Math.min(minX, p.x + extents.left);
+    minY = Math.min(minY, p.y + extents.top);
+    maxX = Math.max(maxX, p.x + extents.right);
+    maxY = Math.max(maxY, p.y + extents.bottom);
+  }
+  const w = maxX - minX,
+    h = maxY - minY;
   if (objective === "height") return { score: h * 10000 + w, measure: h };
   if (objective === "width") return { score: w * 10000 + h, measure: w };
   return { score: w * h, measure: w * h };

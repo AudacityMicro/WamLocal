@@ -18,6 +18,8 @@ import {
 } from "./nesting-search";
 
 export type NestingProgress = {
+  methodsDone?: number;
+  methodsTotal?: number;
   phase: string;
   placed: number;
   total: number;
@@ -30,6 +32,7 @@ export type NestingProgress = {
 };
 export type JobNestingReport = {
   job: Job;
+  method: string;
   placed: number;
   total: number;
   unplaced: { partId: string; name: string; quantity: number }[];
@@ -43,6 +46,7 @@ export type JobNestingReport = {
   seed: number;
 };
 type Options = {
+  deadline?: number;
   onProgress?: (progress: NestingProgress, checkpoint?: Job) => void;
   now?: () => number;
   seed?: number;
@@ -69,7 +73,7 @@ export function nestJobDetailed(
     );
   rotate ??= cfg.allowRotation;
   const budget = searchBudget(job, rotate),
-    clock = createSearchClock(budget, options.now);
+    clock = createSearchClock(budget, options.now, options.deadline);
   const materials = new Map(job.materials.map((m) => [m.id, m]));
   const process = (materialId: string, override?: Part["process"]) => ({
     ...(override ?? materials.get(materialId)!),
@@ -165,6 +169,7 @@ export function nestJobDetailed(
     })),
   };
   let bestCount = best.sheets.reduce((n, s) => n + s.placements.length, 0),
+    bestMethod = bestCount ? "Existing layout" : "No placement",
     bestSheets = Infinity,
     bestScore = Infinity;
   let pass = 0,
@@ -204,7 +209,7 @@ export function nestJobDetailed(
         0,
       );
   }
-  const consider = (candidate: Job) => {
+  const consider = (candidate: Job, methods: Set<string>) => {
     if (
       cfg.completeSets &&
       candidate.sheets.some((s) => !balanced(s.placements))
@@ -225,9 +230,10 @@ export function nestJobDetailed(
       count > bestCount ||
       (count === bestCount &&
         (used.length < bestSheets ||
-          (used.length === bestSheets && score < bestScore)))
+          (used.length === bestSheets && score < bestScore - 1e-6)))
     ) {
       best = candidate;
+      bestMethod = [...methods].sort().join(" + ");
       bestCount = count;
       bestSheets = used.length;
       bestScore = score;
@@ -249,7 +255,7 @@ export function nestJobDetailed(
             rotate,
             0,
           );
-      consider(job);
+      consider(job, new Set(["Existing layout"]));
     } catch {
       /* Rebuild invalid free placements; locked errors were checked above. */
     }
@@ -270,6 +276,7 @@ export function nestJobDetailed(
       cfg.seed,
     ).map((p) => entriesById.get(p.id)!);
     let improved = false;
+    const methods = new Set<string>();
     let lastTimedOut = false,
       lastBatch: string[] = [],
       coverage = 0;
@@ -277,12 +284,15 @@ export function nestJobDetailed(
     const signature = (e: Placement) => `${e.partId}|${e.scale}|${e.rotation}`;
     const layouts = new Map<
       string,
-      { index: number; x: number; y: number; rotation: number }[]
+      {
+        provider: string;
+        poses: { index: number; x: number; y: number; rotation: number }[];
+      }
     >();
     const packBatch = (
       project: Project,
       slice: number,
-    ): Pick<NestingResult, "parts" | "timedOut"> => {
+    ): Pick<NestingResult, "parts" | "timedOut" | "provider"> => {
       // Equivalent batches on rectangular sheets have the same geometry and search order.
       // Store poses by input index so the layout can be reused with different placement IDs.
       if (
@@ -310,7 +320,8 @@ export function nestJobDetailed(
       const cached = layouts.get(key);
       if (cached)
         return {
-          parts: cached.map(({ index, x, y, rotation }) => ({
+          provider: cached.provider,
+          parts: cached.poses.map(({ index, x, y, rotation }) => ({
             ...project.parts[index],
             x,
             y,
@@ -323,15 +334,15 @@ export function nestJobDetailed(
         const indices = new Map(
           project.parts.map((part, index) => [part.id, index]),
         );
-        layouts.set(
-          key,
-          result.parts.map(({ id, x, y, rotation }) => ({
+        layouts.set(key, {
+          provider: result.provider,
+          poses: result.parts.map(({ id, x, y, rotation }) => ({
             index: indices.get(id)!,
             x,
             y,
             rotation,
           })),
-        );
+        });
       }
       return result;
     };
@@ -454,6 +465,7 @@ export function nestJobDetailed(
         seed: cfg.seed + pass,
       };
       let packed = packBatch(trial, slice);
+      if (!bestCount) bestMethod = packed.provider;
       lastTimedOut = packed.timedOut;
       if (!lastTimedOut && !cfg.completeSets)
         for (const key of lastBatch) tried.add(key);
@@ -529,7 +541,8 @@ export function nestJobDetailed(
         coverage = count;
         clock.extendOnProgress(++improvement);
       }
-      improved = consider(work) || improved;
+      methods.add(packed.provider);
+      improved = consider(work, methods) || improved;
       return true;
     };
     const refill = (sheet: Sheet) => {
@@ -615,6 +628,7 @@ export function nestJobDetailed(
   const timedOut = clock.remaining() <= 0;
   const report: JobNestingReport = {
     job: jobSchema.parse(best),
+    method: bestMethod,
     placed: bestCount,
     total,
     unplaced,

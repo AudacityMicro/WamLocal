@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import type { Part, Point, Project } from "../core/model";
 import { transformed } from "../core/geometry";
+import { contourProcess } from "../core/tab-defaults";
 import { closestOnPath, pointOnPath } from "../core/path-math";
 import { planForPosting } from "../core/postprocessor";
 import {
@@ -14,6 +15,7 @@ export function PartCutHandles({
   part,
   project,
   preview,
+  placing = false,
   pixelsPerMm,
   onSelect,
   onChange,
@@ -21,6 +23,7 @@ export function PartCutHandles({
   part: Part;
   project: Project;
   preview: ReturnType<typeof planForPosting>;
+  placing?: boolean;
   pixelsPerMm: number;
   onSelect: (index: number) => void;
   onChange: (part: Part) => void;
@@ -103,6 +106,7 @@ export function PartCutHandles({
       ref={layer}
       tabIndex={-1}
       data-layer="part-cut-handles"
+      pointerEvents={placing ? "none" : undefined}
       onFocus={(e) => {
         const handle = (e.target as Element)
           .closest("[data-tab-handle]")
@@ -186,8 +190,7 @@ export function PartCutHandles({
         const supportsLead =
           (shown.contours[ci].cut ?? shown.cut) !== "centerline";
         const lead = supportsLead
-          ? (shown.contours[ci].lead ??
-            (shown.process ?? project.material).lead)
+          ? contourProcess(project, shown, c).lead
           : 0;
         const leadAt = op?.start ?? entry,
           dx = leadAt.x - entry.x,

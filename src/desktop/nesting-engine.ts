@@ -2,35 +2,52 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import path from "node:path";
+import { nativeThreads } from "../core/nesting-capacity";
 import type { Engine, EngineReply, Problem } from "../core/nesting-competition";
 
+function nativeBinary(root: string) {
+  const exe = "wam-nesting.exe";
+  const resources = (process as NodeJS.Process & { resourcesPath?: string })
+    .resourcesPath;
+  return [
+    resources && path.join(resources, "nesting-tools", exe),
+    path.basename(root) === "app.asar" &&
+      path.join(path.dirname(root), "nesting-tools", exe),
+    path.join(root, "artifacts", "nesting-tools", "wam-nesting", exe),
+  ].find((p): p is string => !!p && existsSync(p));
+}
+export function nestingCapacity(root: string) {
+  return {
+    processors: availableParallelism(),
+    native: process.platform === "win32" && !!nativeBinary(root),
+  };
+}
 export function runNestingEngine(
   root: string,
   name: Engine,
   problem: Problem,
   deadline: number,
   signal?: AbortSignal,
+  requestedWorkers?: number,
 ): Promise<EngineReply> {
-  const exe = "wam-nesting.exe";
-  const resources = (process as NodeJS.Process & { resourcesPath?: string })
-    .resourcesPath;
-  const binary = [
-    resources && path.join(resources, "nesting-tools", exe),
-    path.basename(root) === "app.asar" &&
-      path.join(path.dirname(root), "nesting-tools", exe),
-    path.join(root, "artifacts", "nesting-tools", "wam-nesting", exe),
-  ].find((p): p is string => !!p && existsSync(p));
+  const binary = nativeBinary(root);
   if (process.platform !== "win32" || !binary)
     return Promise.resolve({ error: "Native engine unavailable" });
   const remaining = deadline - Date.now();
   if (remaining <= 0 || signal?.aborted)
     return Promise.resolve({ error: "Time limit or cancellation" });
   const copies = problem.groups.reduce((sum, group) => sum + group.count, 0);
-  // Leave cores for Electron, SVGnest and PackingSolver while the engines race.
+  const limit = nativeThreads(availableParallelism(), copies, remaining);
   const workers =
-    copies >= 12 && remaining >= 3000
-      ? Math.max(1, Math.min(3, Math.floor((availableParallelism() - 3) / 2)))
-      : 1;
+    name === "PackingSolver"
+      ? 1
+      : Math.max(
+          1,
+          Math.min(
+            limit,
+            Number.isInteger(requestedWorkers) ? requestedWorkers! : limit,
+          ),
+        );
   return new Promise((resolve) => {
     const child = spawn(binary, [], {
       windowsHide: true,
@@ -45,7 +62,7 @@ export function runNestingEngine(
       signal?.removeEventListener("abort", abort);
       child.stdin.destroy();
       if (child.exitCode === null) child.kill();
-      resolve(reply);
+      resolve({ ...reply, workers });
     };
     const abort = () => end({ error: "Cancelled" });
     const timer = setTimeout(() => end({ error: "Time limit" }), remaining);

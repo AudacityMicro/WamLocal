@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import {
   sheetProject,
+  cutGeometryKey,
   BED,
   materialsCompatible,
   placedCount,
@@ -30,7 +31,7 @@ import {
 } from "../core/job";
 import { transformed, partBounds } from "../core/geometry";
 import { planForPosting as plan } from "../core/postprocessor";
-import type { Part, Point } from "../core/model";
+import type { CutPicks, Part, Point } from "../core/model";
 import {
   isSheetLayoutLegal,
   type PlacementChange,
@@ -63,10 +64,12 @@ export function SheetPreview({
   onPost,
   showPaths,
   onShowPaths,
+  onCutPicks,
   disabled = false,
 }: {
   showPaths: boolean;
   onShowPaths: (value: boolean) => void;
+  onCutPicks: (picks: CutPicks) => void;
   job: Job;
   sheet: Sheet;
   selectedId: string | null;
@@ -96,6 +99,8 @@ export function SheetPreview({
     svg = useRef<SVGSVGElement>(null),
     patternId = useId().replace(/:/g, "");
   const [simulating, setSimulating] = useState(false);
+  const [showOrder, setShowOrder] = useState(false);
+  const [pickingOrder, setPickingOrder] = useState(false);
   const [addPartId, setAddPartId] = useState("");
   const [alignmentGuides, setAlignmentGuides] = useState<Partial<Point>>({});
   const availableParts = job.parts.filter(
@@ -134,10 +139,42 @@ export function SheetPreview({
   const boxRef = useRef<typeof box>(null);
   const selectedSet = new Set(selectedIds);
   const project = useMemo(() => sheetProject(job, sheet.id), [job, sheet.id]);
+  const picking = pickingOrder && job.cutOrder === "pick-order" && !disabled;
+  const picks = project.cutPicks ?? [];
   const paths = useMemo(
-    () => (showPaths ? plan(project) : null),
-    [project, showPaths],
+    () => (showPaths || showOrder || picking ? plan(project) : null),
+    [project, showPaths, showOrder, picking],
   );
+  const pickable = useMemo(
+    () =>
+      new Set(
+        picking
+          ? paths?.operations.map((op) => `${op.partId}:${op.contourIndex}`)
+          : [],
+      ),
+    [picking, paths],
+  );
+  const pickContour = (part: Part, contourIndex: number) => {
+    if (
+      picks.some(
+        (pick) =>
+          pick.placementId === part.id && pick.contourIndex === contourIndex,
+      )
+    )
+      return;
+    const contour = job.parts.find((p) => p.id === part.definitionId)?.contours[
+      contourIndex
+    ];
+    if (contour && picks.length < 20000)
+      onCutPicks([
+        ...picks,
+        {
+          placementId: part.id,
+          contourIndex,
+          geometryKey: cutGeometryKey(contour),
+        },
+      ]);
+  };
   const parts = draft?.parts ?? project.parts;
   const selected = parts.find((p) => p.id === selectedId),
     origin = sheet.wcs,
@@ -346,6 +383,42 @@ export function SheetPreview({
           />
           Show toolpaths
         </label>
+        <label className="check">
+          <input
+            type="checkbox"
+            aria-label={`Show cut order ${sheet.name}`}
+            checked={showOrder || picking}
+            disabled={picking}
+            onChange={(e) => setShowOrder(e.target.checked)}
+          />
+          Show cut order
+        </label>
+        {job.cutOrder === "pick-order" && (
+          <button
+            disabled={disabled || !project.parts.length}
+            aria-pressed={picking}
+            onClick={() => {
+              setPickingOrder(!picking);
+              setShowOrder(true);
+              onControls(null);
+            }}
+          >
+            {picking ? "Done picking" : "Pick cuts"}
+          </button>
+        )}
+        {picking && (
+          <>
+            <button
+              disabled={!picks.length}
+              onClick={() => onCutPicks(picks.slice(0, -1))}
+            >
+              Undo last pick
+            </button>
+            <button disabled={!picks.length} onClick={() => onCutPicks([])}>
+              Clear picks
+            </button>
+          </>
+        )}
         <button
           onClick={() => onNest(sheet.id)}
           disabled={disabled || !project.parts.length}
@@ -397,6 +470,11 @@ export function SheetPreview({
           aria-label={`${sheet.name} layout preview`}
           tabIndex={0}
           onKeyDown={(e) => {
+            if (picking) {
+              if (e.key === "Escape") setPickingOrder(false);
+              e.stopPropagation();
+              return;
+            }
             if (
               (e.key === "Delete" || e.key === "Backspace") &&
               !disabled &&
@@ -424,7 +502,7 @@ export function SheetPreview({
           viewBox={`${view.x} ${view.y} ${view.width} ${view.height}`}
           onPointerDown={(e) => {
             if (e.altKey || e.button === 1) begin(e, "pan");
-            else if (e.button === 0) {
+            else if (!picking && e.button === 0) {
               svg.current?.focus();
               onControls(null);
               begin(e, "box");
@@ -658,6 +736,7 @@ export function SheetPreview({
                     return;
                   }
                   if (e.button !== 0) return;
+                  if (picking) return;
                   svg.current?.focus();
                   if (e.ctrlKey || e.metaKey) {
                     e.preventDefault();
@@ -677,6 +756,7 @@ export function SheetPreview({
                 }}
                 onDoubleClick={(e) => {
                   e.stopPropagation();
+                  if (picking) return;
                   onSelect(sheet.id, p.id);
                   onControls(p.id);
                 }}
@@ -706,6 +786,45 @@ export function SheetPreview({
                 )}
               </g>
             ))}
+            {picking && paths && (
+              <g data-layer="cut-picks">
+                {project.parts.flatMap((part) =>
+                  transformed(part).map((contour, index) => {
+                    const key = `${part.id}:${index}`;
+                    if (!pickable.has(key)) return null;
+                    const picked = picks.some(
+                      (pick) =>
+                        pick.placementId === part.id &&
+                        pick.contourIndex === index,
+                    );
+                    return (
+                      <path
+                        key={key}
+                        aria-label={`Pick ${part.name} contour ${index + 1}`}
+                        aria-pressed={picked}
+                        role="button"
+                        tabIndex={0}
+                        className="cut-pick-target"
+                        d={`M${contour.points.map((p) => `${p.x},${p.y}`).join(" L")}${contour.closed ? " Z" : ""}`}
+                        vectorEffect="non-scaling-stroke"
+                        onPointerDown={(e) => {
+                          if (e.altKey || e.button !== 0) return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          svg.current?.focus();
+                          pickContour(part, index);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key !== "Enter" && e.key !== " ") return;
+                          e.preventDefault();
+                          pickContour(part, index);
+                        }}
+                      />
+                    );
+                  }),
+                )}
+              </g>
+            )}
             {showPaths && !draft && paths && (
               <g data-layer="toolpaths" pointerEvents="none">
                 {paths.moves.map((m, i) => (
@@ -737,6 +856,25 @@ export function SheetPreview({
                     stroke={p.warning ? "#ec996d" : "#a1dfc1"}
                     strokeWidth=".4"
                   />
+                ))}
+              </g>
+            )}
+            {(showOrder || picking) && !draft && paths && (
+              <g data-layer="cut-order" pointerEvents="none">
+                {paths.operations.map((op, index) => (
+                  <text
+                    key={index}
+                    x={op.start.x + 4 / pixelsPerMm}
+                    y={op.start.y - 4 / pixelsPerMm}
+                    fontSize={11 / pixelsPerMm}
+                    fontWeight={700}
+                    fill="#fff0d8"
+                    stroke="#131b20"
+                    strokeWidth={3 / pixelsPerMm}
+                    paintOrder="stroke"
+                  >
+                    {index + 1}
+                  </text>
                 ))}
               </g>
             )}
@@ -782,8 +920,9 @@ export function SheetPreview({
         </svg>
       </div>
       <div className="sheet-preview-help">
-        Ctrl+click to select parts / Ctrl+A selects all / Box right: enclosed ·
-        left: touching / Alt + drag to pan
+        {picking
+          ? `${picks.length} picked. Select contours in cut order. Unpicked contours follow afterward. Esc to finish.`
+          : "Ctrl+click to select parts / Ctrl+A selects all / Box right: enclosed · left: touching / Alt + drag to pan"}
       </div>
       {selectedIds.length > 1 && (
         <div className="sheet-placement-controls">

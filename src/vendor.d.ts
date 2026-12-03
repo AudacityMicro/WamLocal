@@ -8,7 +8,8 @@ declare module "paper/dist/paper-core" {
 }
 interface Window {
   nestingEngines?: {
-    run(id:string,name:import("./core/nesting-competition").Engine,problem:import("./core/nesting-competition").Problem,deadline:number): Promise<import("./core/nesting-competition").EngineReply>;
+    capacity():Promise<{processors:number;native:boolean}>;
+    run(id:string,name:import("./core/nesting-competition").Engine,problem:import("./core/nesting-competition").Problem,deadline:number,workers?:number): Promise<import("./core/nesting-competition").EngineReply>;
     stop(id:string):void;
   };
   mcpSetup?:{load():Promise<import("./ui/mcp-guide").McpConnection>;copy(text:string):Promise<void>};

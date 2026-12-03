@@ -2,21 +2,26 @@ import { NumericInput } from "./NumericInput";
 import { SettingsScope } from "./SettingDefaults";
 import type { JobMaterial } from "../core/job";
 import { LengthInput, useDisplayUnits } from "./display-units";
-import type { Part } from "../core/model";
+import { contourCutDefaults } from "../core/tab-defaults";
+import type { Part, Project } from "../core/model";
 export function PartProcessEditor({
   part,
   selected,
-  defaultLead,
+  tabRules,
+  baseProcess,
   material,
   onChange,
+  placingTabs,
   onTabs,
   onEntry,
 }: {
   part: Part;
   selected: number;
-  defaultLead: number;
+  tabRules: Project["tabRules"];
+  baseProcess: Project["material"];
   material?: JobMaterial;
   onChange: (p: Part) => void;
+  placingTabs: boolean;
   onTabs: () => void;
   onEntry: () => void;
 }) {
@@ -29,6 +34,8 @@ export function PartProcessEditor({
         point.
       </p>
     );
+  const role = contour.hole ? "holes" : "outer";
+  const inherited = contourCutDefaults(baseProcess, tabRules, role);
   const update = (change: Partial<typeof contour>) =>
     onChange({
       ...part,
@@ -40,28 +47,20 @@ export function PartProcessEditor({
     <SettingsScope
       title={`${material?.name ?? "Material"} · contour defaults`}
       material={material}
-      prefix="contour."
+      prefix={`contour.${role}.`}
       values={{
-        leadInOverlap:
-          contour.leadInOverlap ??
-          part.process?.leadInOverlap ??
-          material?.leadInOverlap ??
-          0,
-        leadOutOverlap:
-          contour.leadOutOverlap ??
-          part.process?.leadOutOverlap ??
-          material?.leadOutOverlap ??
-          0,
-        lead: contour.lead ?? defaultLead,
+        leadInOverlap: contour.leadInOverlap ?? inherited.leadInOverlap,
+        leadOutOverlap: contour.leadOutOverlap ?? inherited.leadOutOverlap,
+        lead: contour.lead ?? inherited.lead,
+        leadStyle: contour.leadStyle ?? null,
         cut: contour.cut ?? null,
         tabMode: contour.tabMode ?? "auto",
       }}
       fallbacks={{
-        leadInOverlap:
-          part.process?.leadInOverlap ?? material?.leadInOverlap ?? 0,
-        leadOutOverlap:
-          part.process?.leadOutOverlap ?? material?.leadOutOverlap ?? 0,
-        lead: defaultLead,
+        leadInOverlap: inherited.leadInOverlap,
+        leadOutOverlap: inherited.leadOutOverlap,
+        lead: inherited.lead,
+        leadStyle: null,
         cut: null,
         tabMode: "auto",
       }}
@@ -82,11 +81,21 @@ export function PartProcessEditor({
           <LengthInput
             data-default-key="lead"
             aria-label="Contour lead-in length"
-            value={contour.lead ?? defaultLead}
+            value={contour.lead ?? inherited.lead}
             min={0}
             max={30}
             onChange={(lead) => update({ lead })}
           />
+        </label>
+        <label className="field">
+          <span>Contour lead-in shape</span>
+          <select data-default-key="leadStyle" aria-label="Contour lead-in shape"
+            value={contour.leadStyle ?? "inherit"}
+            onChange={(e) => update({ leadStyle: e.target.value === "inherit" ? undefined : e.target.value as "arc" | "straight" })}>
+            <option value="inherit">Use {contour.hole ? "hole" : "outer perimeter"} default ({inherited.leadStyle === "arc" ? "tangent arc" : "straight"})</option>
+            <option value="arc">Tangent arc</option>
+            <option value="straight">Straight</option>
+          </select>
         </label>
         {(["leadInOverlap", "leadOutOverlap"] as const).map((key) => (
           <label className="field" key={key}>
@@ -104,7 +113,7 @@ export function PartProcessEditor({
               min={0}
               max={30}
               value={
-                contour[key] ?? part.process?.[key] ?? material?.[key] ?? 0
+                contour[key] ?? inherited[key]
               }
               onChange={(value) => update({ [key]: value })}
             />
@@ -119,13 +128,13 @@ export function PartProcessEditor({
             update({ leadInOverlap: undefined, leadOutOverlap: undefined })
           }
         >
-          Use part overlap defaults
+          Use inherited overlaps
         </button>
         <button
           disabled={contour.lead === undefined}
           onClick={() => update({ lead: undefined })}
         >
-          Use part lead-in default
+          Use inherited lead-in length
         </button>
         <label className="field">
           <span>Contour role</span>
@@ -176,10 +185,8 @@ export function PartProcessEditor({
         <div className="button-row">
           <button
             disabled={!contour.closed}
-            onClick={() => {
-              update({ tabMode: "manual" });
-              onTabs();
-            }}
+            aria-pressed={placingTabs}
+            onClick={onTabs}
           >
             Place tabs on profile
           </button>
@@ -187,7 +194,7 @@ export function PartProcessEditor({
             Set pierce entry
           </button>
         </div>
-        {(contour.tabs ?? []).map((tab, index) => (
+        {contour.tabMode === "manual" && (contour.tabs ?? []).map((tab, index) => (
           <div className="tab-row" key={index}>
             <label>
               Location %
@@ -211,9 +218,9 @@ export function PartProcessEditor({
             <SettingsScope
               title={`${material?.name ?? "Material"} · tab defaults`}
               material={material}
-              prefix="tabs."
+              prefix={`tabs.${role}.`}
               values={{ width: tab.width }}
-              fallbacks={{ width: material?.tabWidth ?? 0.254 }}
+              fallbacks={{ width: inherited.width }}
               onRevert={(key, v) =>
                 update({
                   tabs: contour.tabs!.map((t, i) =>
@@ -251,9 +258,10 @@ export function PartProcessEditor({
           </div>
         ))}
         <p className="micro">
-          Drag yellow handles to move tabs, blue circles to move lead-in
-          entries, and blue squares to adjust lead-in length. Open contours
-          start at their first endpoint.
+          {placingTabs ? "Click a closed profile to place a tab. Press Esc to finish."
+            : contour.tabMode === "manual" && !contour.tabs?.length
+              ? "No tabs placed on this contour. Choose Place tabs on profile, then click its edge."
+              : "Drag yellow handles to move tabs, blue circles to move lead-in entries, and blue squares to adjust lead-in length."}
         </p>
       </section>
     </SettingsScope>

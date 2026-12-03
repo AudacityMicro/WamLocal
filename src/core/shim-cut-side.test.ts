@@ -15,10 +15,10 @@ import { smallHolePierce, leadInStart, curvedLead } from "./lead-in";
 import { pointInPaths } from "./path-math";
 const shim = () =>
   importDxf(
-    readFileSync("fixtures/dxf/shim-duplicate.dxf", "utf8"),
+    readFileSync("fixtures/dxf/synthetic-duplicate-plate.dxf", "utf8"),
     "Shim.dxf",
   );
-it("imports the supplied doubled DXF as one outside profile and five holes, compensating toward scrap", () => {
+it("imports a doubled DXF as one outside profile and five holes, compensating toward scrap", () => {
   const p = shim();
   expect(p.contours).toHaveLength(6);
   expect(p.contours.filter((c) => c.hole)).toHaveLength(5);
@@ -63,7 +63,7 @@ it("repairs doubled contours in saved jobs without reclassifying nonduplicate ma
   fixed.parts[0].contours[0].hole = true;
   expect(jobSchema.parse(fixed).parts[0].contours[0].hole).toBe(true);
 });
-it("posts the supplied shim with two undersize holes as centroid pierces and no perimeter motion", () => {
+it("posts a plate with two undersize holes as centroid pierces and no perimeter motion", () => {
   let job = newJob();
   job.machineSettings = {
     kerf: 0.9652,

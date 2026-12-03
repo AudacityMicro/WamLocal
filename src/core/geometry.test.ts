@@ -47,7 +47,7 @@ describe("kerf and paths", () => {
       result.moves
         .filter((m) => m.kind === "tab")
         .reduce((s, m) => s + distance(m.from, m.to), 0),
-    ).toBeCloseTo(8); // Two physical tabs on each of the two contours.
+    ).toBeCloseTo(4); // The small hole is below the default area threshold.
     expect(result.issues).toEqual([]);
   });
   it("reports out of stock toolpaths and converts undersize holes to pierce-only", () => {

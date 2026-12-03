@@ -4,6 +4,7 @@ import path from "node:path";
 import { id } from "../core/model";
 import { jobSchema, type Job } from "../core/job";
 import { editView } from "../core/job-ops";
+import { sessionCpuPort } from "./nesting-cpu";
 type State = {
   searchId: string;
   file: string;
@@ -60,7 +61,11 @@ export class NestingSessions {
         ? "../../dist-mcp/nesting-worker.mjs"
         : "nesting-worker.mjs",
     );
-    const worker = new Worker(script, { workerData: { job, rotate, sheetId } });
+    const cpu = sessionCpuPort();
+    const worker = new Worker(script, {
+      workerData: { job, rotate, sheetId, cpu },
+      transferList: [cpu],
+    });
     const state: State = {
       searchId: id(),
       file,

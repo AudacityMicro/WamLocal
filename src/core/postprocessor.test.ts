@@ -1,12 +1,19 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
-import { newJob, jobSchema, sheetProject } from "./job";
+import {
+  cutGeometryKey,
+  newJob,
+  jobSchema,
+  readJob,
+  sheetProject,
+} from "./job";
 import { makePart, rectangle, circle } from "./model";
 import { postJob, planForPosting } from "./postprocessor";
 import { inspectReferenceNc } from "./nc-inspect";
 import { distance } from "./geometry";
 import { ORIGIN_ANCHORS } from "./work-origin";
 import { closestOnPath } from "./path-math";
+import { parseSimulation } from "./gcode-simulation";
 
 function fixture(machine: "desktop" | "pro" = "pro") {
   const j = newJob(machine);
@@ -49,6 +56,142 @@ function fixture(machine: "desktop" | "pro" = "pro") {
   ];
   return j;
 }
+it("applies the saved cut strategy to preview, posting and simulation while preserving enclosing cuts", () => {
+  const job = fixture();
+  job.materials[0].lead = 0;
+  job.parts[0].cutPriority = 1;
+  job.parts[0].contours[1] = {
+    ...rectangle(18, 18),
+    hole: true,
+    points: rectangle(18, 18).points.map((p) => ({ x: p.x + 8, y: p.y + 6 })),
+  };
+  const add = (
+    name: string,
+    side: number,
+    x: number,
+    y: number,
+    cutPriority: number,
+  ) => {
+    job.parts.push({
+      ...makePart(name, [rectangle(side, side)]),
+      id: name,
+      materialId: job.materials[0].id,
+      quantity: 1,
+      cutPriority,
+    });
+    job.sheets[0].placements.push({
+      id: name,
+      partId: name,
+      x,
+      y,
+      scale: 1,
+      rotation: 0,
+    });
+  };
+  add("insert", 4, 32, 31, 100);
+  add("distant", 6, 220, 70, 2);
+  job.sheets[0].cutPicks = [
+    {
+      placementId: "placement",
+      contourIndex: 0,
+      geometryKey: cutGeometryKey(job.parts[0].contours[0]),
+    },
+    { placementId: "distant", contourIndex: 0 },
+  ];
+  for (const [strategy, expected] of [
+    ["smallest", ["insert:0", "distant:0", "placement:1", "placement:0"]],
+    ["inside-first", ["insert:0", "placement:1", "distant:0", "placement:0"]],
+    ["nearest", ["insert:0", "placement:1", "placement:0", "distant:0"]],
+    ["part-priority", ["distant:0", "insert:0", "placement:1", "placement:0"]],
+    [
+      "inside-to-outside",
+      ["insert:0", "placement:1", "distant:0", "placement:0"],
+    ],
+    [
+      "outside-to-inside",
+      ["placement:0", "distant:0", "placement:1", "insert:0"],
+    ],
+    ["pick-order", ["placement:0", "distant:0", "insert:0", "placement:1"]],
+  ] as const) {
+    const saved = readJob(
+      JSON.parse(JSON.stringify({ ...job, cutOrder: strategy })),
+    );
+    const preview = planForPosting(sheetProject(saved, job.sheets[0].id));
+    expect(
+      preview.operations.map((op) => `${op.partId}:${op.contourIndex}`),
+    ).toEqual(expected);
+    expect(
+      preview.moves.filter((m) => m.kind === "rapid").map((m) => m.to),
+    ).toEqual(preview.operations.map((op) => op.start));
+    expect(preview.pierces.map((p) => p.point)).toEqual(
+      preview.operations.map((op) => op.start),
+    );
+    const simulation = parseSimulation(postJob(saved)[0].content);
+    const locations = simulation.events
+      .filter((e) => e.kind === "pierce")
+      .map((e) => e.to);
+    expect(locations).toHaveLength(expected.length);
+    locations.forEach((location, index) => {
+      expect(distance(location, preview.operations[index].start)).toBeLessThan(
+        0.0001,
+      );
+    });
+  }
+});
+it("orders sheet placements by each direction and alternates rows and columns in zigzags", () => {
+  const job = fixture();
+  job.materials[0].lead = 0;
+  job.parts[0].contours = [rectangle(15, 15)];
+  const points = [
+    [30, 30],
+    [70, 30],
+    [110, 30],
+    [30, 70],
+    [70, 70],
+    [110, 70],
+  ];
+  job.parts[0].quantity = points.length;
+  job.sheets[0].placements = points
+    .map(([x, y], i) => ({
+      id: String(i + 1),
+      partId: job.parts[0].id,
+      x,
+      y,
+      rotation: 0,
+      scale: 1,
+    }))
+    .reverse();
+  for (const [strategy, expected] of [
+    ["left-to-right", "142536"],
+    ["right-to-left", "362514"],
+    ["top-to-bottom", "123456"],
+    ["bottom-to-top", "456123"],
+    ["horizontal-zigzag", "123654"],
+    ["vertical-zigzag", "145236"],
+  ] as const) {
+    job.cutOrder = strategy;
+    const plan = planForPosting(sheetProject(job, job.sheets[0].id));
+    expect(plan.operations.map((op) => op.partId).join("")).toBe(expected);
+  }
+});
+it("keeps a selected contour attached to its geometry when indexes change", () => {
+  const job = fixture();
+  const [perimeter, hole] = job.parts[0].contours;
+  job.cutOrder = "pick-order";
+  job.sheets[0].cutPicks = [
+    {
+      placementId: "placement",
+      contourIndex: 1,
+      geometryKey: cutGeometryKey(hole),
+    },
+  ];
+  job.parts[0].contours = [hole, perimeter];
+  expect(sheetProject(job, job.sheets[0].id).cutPicks?.[0].contourIndex).toBe(
+    0,
+  );
+  job.parts[0].contours = [perimeter];
+  expect(sheetProject(job, job.sheets[0].id).cutPicks).toEqual([]);
+});
 it("defaults posted filenames to the descriptive job name", () => {
   const job = fixture();
   job.name = "Mounting plate revision 2";
@@ -67,9 +210,7 @@ it("defaults posted filenames to the descriptive job name", () => {
     "Mounting plate revision 2 - Sheet 1.gcode",
     "Second.gcode",
   ]);
-  expect(postJob(job, "second-sheet")[0].filename).toBe(
-    "Second.gcode",
-  );
+  expect(postJob(job, "second-sheet")[0].filename).toBe("Second.gcode");
 });
 it("posts a named sheet under its sanitized name and removes automatic date prefixes", () => {
   const job = fixture();
@@ -89,7 +230,10 @@ it("keeps colliding sheet filenames unique and stable for single-sheet posting",
     ...structuredClone(job.sheets[0]),
     id: "second-sheet",
     name: "plate?1",
-    placements: job.sheets[0].placements.map((p) => ({ ...p, id: p.id + "-2" })),
+    placements: job.sheets[0].placements.map((p) => ({
+      ...p,
+      id: p.id + "-2",
+    })),
   });
   const files = postJob(job);
   expect(files.map((f) => f.filename)).toEqual([
@@ -211,7 +355,7 @@ describe("WAZER posting", () => {
   });
   it("leaves automatic and wrapped manual tab gaps uncut and re-pierces from scrap", () => {
     const j = fixture();
-    j.materials[0].leadStyle='straight';
+    j.materials[0].leadStyle = "straight";
     j.parts[0].contours = [rectangle(40, 30)];
     j.materials[0].tabCount = 2;
     const p = planForPosting(sheetProject(j, j.sheets[0].id));

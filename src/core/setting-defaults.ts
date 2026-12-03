@@ -11,9 +11,16 @@ import {
   materialQuality,
   thicknessKey,
 } from "./material-selection";
-import { defaultTabWidth } from "./tab-defaults";
+import { defaultTabWidth, minimumHoleTabArea } from "./tab-defaults";
 import { searchSettings } from "./nesting-search";
-import { partSchema, contourSchema, type Part, type Contour } from "./model";
+import {
+  partSchema,
+  cutOrderSchema,
+  contourSchema,
+  contourRuleSchema,
+  type Part,
+  type Contour,
+} from "./model";
 
 export type SettingValue = number | string | boolean | null;
 export function newContourDefaults(
@@ -24,13 +31,17 @@ export function newContourDefaults(
     result = { ...contour };
   for (const key of [
     "lead",
+    "leadStyle",
     "leadInOverlap",
     "leadOutOverlap",
     "cut",
     "tabMode",
-  ] as const)
-    if (result[key] === undefined && d[`contour.${key}`] != null)
-      (result as any)[key] = d[`contour.${key}`];
+  ] as const) {
+    const scoped = `contour.${contour.hole ? "holes" : "outer"}.${key}`;
+    const value = Object.hasOwn(d, scoped) ? d[scoped] : d[`contour.${key}`];
+    if (result[key] === undefined && value != null)
+      (result as any)[key] = value;
+  }
   return contourSchema.parse(result);
 }
 export function newPartDefaults(part: Part, material: JobMaterial): Part {
@@ -137,6 +148,13 @@ export function resolveSettingDefault(
   if (key === "tabs.width" && saved?.["tabs.automaticWidth"] === true && record)
     return defaultTabWidth(record.thickness);
   if (saved && Object.hasOwn(saved, key)) return saved[key];
+  const legacyContourKey = key.replace(/^contour\.(holes|outer)\./, "contour.");
+  if (
+    saved &&
+    legacyContourKey !== key &&
+    Object.hasOwn(saved, legacyContourKey)
+  )
+    return saved[legacyContourKey];
   if (record && key.startsWith("process."))
     return (record as any)[key.slice(8)] ?? fallback;
   if (record && key === "tabs.width") return record.tabWidth;
@@ -145,7 +163,23 @@ export function resolveSettingDefault(
 }
 export function materialTabDefaults(material: JobMaterial) {
   const d = material.settingDefaults ?? {};
+  function roleDefaults(role: "holes" | "outer") {
+    const prefix = `tabs.${role}.`;
+    const fields = Object.entries(d).filter(
+      ([key, value]) =>
+        key.startsWith(prefix) &&
+        (value != null || key === prefix + "maxPartArea"),
+    );
+    if (!fields.length) return undefined;
+    return contourRuleSchema.parse(
+      Object.fromEntries(
+        fields.map(([key, value]) => [key.slice(prefix.length), value]),
+      ),
+    );
+  }
   return {
+    holes: roleDefaults("holes"),
+    outer: roleDefaults("outer"),
     width:
       d["tabs.automaticWidth"] === true
         ? defaultTabWidth(material.thickness)
@@ -159,7 +193,7 @@ export function materialTabDefaults(material: JobMaterial) {
       d["tabs.automaticWidth"] === undefined
         ? material.tabDefaultWidthMm === material.tabWidth
         : Boolean(d["tabs.automaticWidth"]),
-    minHoleArea: Number(d["tabs.minHoleArea"] ?? 0),
+    minHoleArea: minimumHoleTabArea(material),
     maxPartArea:
       d["tabs.maxPartArea"] == null ? undefined : Number(d["tabs.maxPartArea"]),
   };
@@ -203,6 +237,7 @@ export function applyNewJobDefaults(job: Job, library: MaterialLibrary): Job {
       ? { nameMode: "auto", nameUnits: library.displayUnits ?? "mm" }
       : {}),
     nesting,
+    cutOrder: cutOrderSchema.safeParse(d["job.cutOrder"]).data ?? job.cutOrder,
     materials: selected ? [selected] : job.materials,
     tabRules: selected ? materialTabDefaults(selected) : job.tabRules,
     sheets: job.sheets.map((s) => ({

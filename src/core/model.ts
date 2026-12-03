@@ -1,13 +1,49 @@
 import { machineSettingsSchema } from "./machine-settings";
 import { z } from "zod";
-import { defaultTabWidth } from "./tab-defaults";
+import { DEFAULT_MIN_HOLE_AREA_MM2, defaultTabWidth } from "./tab-defaults";
 import { MATERIAL_FAMILIES } from "./material-hierarchy";
-export const tabRulesSchema = z.object({
+const leadStyleSchema = z.enum(["arc", "straight"]);
+const leadLengthSchema = z.number().nonnegative().max(30);
+const maxTabAreaSchema = z.number().positive().max(1e10);
+const tabDimensions = {
   width: z.number().nonnegative().max(20),
   count: z.number().int().min(0).max(20),
-  automaticWidth: z.boolean().default(true),
-  minHoleArea: z.number().nonnegative().max(1e10).default(0),
-  maxPartArea: z.number().positive().max(1e10).optional(),
+};
+export const contourRuleSchema = z.object({
+  ...tabDimensions,
+  maxPartArea: maxTabAreaSchema.nullable(),
+  lead: leadLengthSchema,
+  leadStyle: leadStyleSchema,
+  leadInOverlap: leadLengthSchema,
+  leadOutOverlap: leadLengthSchema,
+}).partial();
+export type ContourRules = z.infer<typeof contourRuleSchema>;
+export const cutOrderSchema = z.enum([
+  "smallest", "inside-first", "nearest", "part-priority",
+  "left-to-right", "right-to-left", "top-to-bottom", "bottom-to-top",
+  "inside-to-outside", "outside-to-inside", "pick-order",
+  "horizontal-zigzag", "vertical-zigzag",
+]);
+export const cutPicksSchema = z.array(z.object({
+  placementId: z.string().min(1),
+  contourIndex: z.number().int().nonnegative(),
+  geometryKey: z.string().max(64).optional(),
+})).max(20000);
+export type CutPicks = z.infer<typeof cutPicksSchema>;
+export const cutPrioritySchema = z.number().int().min(1).max(9999);
+export const DEFAULT_CUT_PRIORITY = 100;
+const tabRuleFields = z.object({
+  ...tabDimensions,
+  holes: contourRuleSchema.optional(),
+  outer: contourRuleSchema.optional(),
+  automaticWidth: z.boolean(),
+  minHoleArea: z.number().nonnegative().max(1e10),
+  maxPartArea: maxTabAreaSchema.optional(),
+});
+export const tabRulesPatchSchema = tabRuleFields.partial();
+export const tabRulesSchema = tabRuleFields.extend({
+  automaticWidth: tabRuleFields.shape.automaticWidth.default(true),
+  minHoleArea: tabRuleFields.shape.minHoleArea.default(DEFAULT_MIN_HOLE_AREA_MM2),
 });
 export const savedDefaultsSchema = z.record(
   z.string(),
@@ -32,7 +68,8 @@ export const contourSchema = z.object({
     )
     .max(100)
     .optional(),
-  lead: z.number().nonnegative().max(30).optional(),
+  lead: leadLengthSchema.optional(),
+  leadStyle: leadStyleSchema.optional(),
   leadInOverlap: z.number().nonnegative().max(30).optional(),
   leadOutOverlap: z.number().nonnegative().max(30).optional(),
   startPosition: z.number().min(0).max(1).optional(),
@@ -45,7 +82,7 @@ export const materialSchema = z.object({
   organizationRevision: z.number().nonnegative().optional(),
   settingDefaults: savedDefaultsSchema.optional(),
   source: z.string().optional(),
-  leadStyle: z.enum(["arc", "straight"]).optional(),
+  leadStyle: leadStyleSchema.optional(),
   cornerSlowdown: z.boolean().optional(),
   quality: z.enum(["coarse", "medium", "fine", "custom"]).optional(),
   // Legacy process provenance for preset selection/upgrades; never a posting gate.
@@ -68,6 +105,7 @@ export const materialSchema = z.object({
   leadOutOverlap: z.number().nonnegative().max(30).optional(),
 });
 export const partSchema = z.object({
+  cutPriority: cutPrioritySchema.optional(),
   stepSource: z
     .object({
       selected: z.string(),
@@ -138,6 +176,8 @@ export const projectSchema = z
     bedOffset: pointSchema.optional(),
     nesting: nestingSchema.optional(),
     tabRules: tabRulesSchema.optional(),
+    cutOrder: cutOrderSchema.optional(),
+    cutPicks: cutPicksSchema.optional(),
     stock: z.object({
       width: z.number().positive().max(460),
       height: z.number().positive().max(305),
