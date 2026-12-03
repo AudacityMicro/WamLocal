@@ -2500,6 +2500,7 @@ export default function App() {
                             project.parts[0].contours.length - 1,
                           )}
                           onChange={(p) => edit({ ...project, parts: [p] })}
+                          placingTabs={tool === "tabs"}
                           onTabs={() => {
                             setTool("tabs");
                             setSelected(definition.id);
@@ -3339,6 +3340,7 @@ export default function App() {
                               if (definition) setMode("part");
                             }}
                             onPointerDown={(e) => {
+                              if (e.altKey || e.button !== 0) return;
                               if (
                                 mode !== "nest" &&
                                 !(mode === "part" && partPanel !== "process")
@@ -3378,11 +3380,11 @@ export default function App() {
                                     ? {
                                         tabMode: "manual" as const,
                                         tabs: [
-                                          ...(target.tabs ?? []),
+                                          ...(target.tabMode === "manual" ? target.tabs ?? [] : []),
                                           {
                                             position: nearest.fraction,
                                             width: Math.max(
-                                              0.1,
+                                              0.01,
                                               job.tabRules?.width ??
                                                 project.material.tabWidth,
                                             ),
@@ -3409,8 +3411,7 @@ export default function App() {
                                 if (tool === "entry") setTool("select");
                                 return;
                               }
-                              if (tool === "pen" || e.altKey || e.button === 1)
-                                return;
+                              if (tool === "pen") return;
                               e.stopPropagation();
                               e.preventDefault();
                               setSelected(p.id);
@@ -3435,6 +3436,7 @@ export default function App() {
                                 p.id === selected ? "#e7a66c22" : "#7d9ba014"
                               }
                               fillRule="evenodd"
+                              pointerEvents={definition && (tool === "tabs" || tool === "entry") ? "none" : undefined}
                               stroke={p.id === selected ? "#f5b174" : "#a9c6cb"}
                               strokeWidth={p.id === selected ? 0.7 : 0.45}
                               vectorEffect="non-scaling-stroke"
@@ -3442,6 +3444,15 @@ export default function App() {
                                 strokeWidth: p.id === selected ? 1.8 : 1.2,
                               }}
                             />
+                            {definition && partPanel === "cuts" && (
+                              <path
+                                data-layer="contour-hit-area"
+                                d={contours.filter(c => c.closed || tool === "select").map(c =>
+                                  `M${c.points.map(v => `${v.x},${v.y}`).join(" L")}${c.closed ? " Z" : ""}`).join(" ")}
+                                fill="none" stroke="transparent" strokeWidth={16}
+                                vectorEffect="non-scaling-stroke" pointerEvents="stroke"
+                              />
+                            )}
                             {!showCutPreview && showFileLabels ? (
                               <text
                                 className="part-label"
@@ -3528,6 +3539,7 @@ export default function App() {
                         ? project.parts.map((p) => (
                             <PartCutHandles
                               key={p.id}
+                              placing={tool === "tabs" || tool === "entry"}
                               part={p}
                               project={project}
                               preview={preview as ReturnType<typeof plan>}

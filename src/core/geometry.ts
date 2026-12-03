@@ -62,6 +62,33 @@ export function offset(c: Contour, delta: number): Contour[] {
     points: ps.map((p: any) => ({ x: p.X / S, y: p.Y / S })),
   }));
 }
+
+// Clipper chooses the starting vertex of a closed offset in its input axes.
+// Automatic tabs are spaced from that vertex. Use the same axes as the part
+// editor and apply the sheet rotation only after choosing the offset seam.
+function offsetForAutomaticTabs(
+  c: Contour,
+  delta: number,
+  placementAngle: number,
+) {
+  if (delta === 0) return [c];
+  const origin = c.points[0];
+  const angle = (placementAngle * Math.PI) / 180,
+    cos = Math.cos(angle),
+    sin = Math.sin(angle);
+  const local = c.points.map((point) => {
+    const x = point.x - origin.x,
+      y = point.y - origin.y;
+    return { x: cos * x + sin * y, y: cos * y - sin * x };
+  });
+  return offset({ ...c, points: local }, delta).map((contour) => ({
+    ...contour,
+    points: contour.points.map(({ x, y }) => ({
+      x: origin.x + cos * x - sin * y,
+      y: origin.y + sin * x + cos * y,
+    })),
+  }));
+}
 export function nest(project: Project, rotate = true): Project {
   const result = packSheet(
     project,
@@ -194,7 +221,21 @@ export function plan(project: Project): Plan {
           : 0;
         if (!c.closed && p.stockToLeave)
           issues.push(`${p.name}: stock to leave requires a closed contour.`);
-        const result = offset(c, delta + allowance);
+        const useAutomaticTabs =
+          c.closed &&
+          c.tabMode !== "none" &&
+          c.tabMode !== "manual" &&
+          automaticTabsAllowed &&
+          process.tabCount > 0 &&
+          process.tabWidth > 0;
+        const result =
+          useAutomaticTabs && !entry
+            ? offsetForAutomaticTabs(
+                c,
+                delta + allowance,
+                p.definitionId ? p.rotation : 0,
+              )
+            : offset(c, delta + allowance);
         const pierceOnly = !result.length && c.closed && c.hole && delta < 0;
         if (!result.length && !pierceOnly)
           issues.push(`${p.name}: kerf compensation removes a contour.`);

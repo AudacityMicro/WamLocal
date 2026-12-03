@@ -3,7 +3,65 @@ import { makePart, rectangle, newProject } from "./model";
 import { transformed } from "./geometry";
 import { pointOnPath } from "./path-math";
 import { planForPosting } from "./postprocessor";
+import { readJob, sheetProject, viewProject } from "./job";
 import { editableTabs, moveCutHandle } from "./part-cut-handles";
+
+it.each([0, 17])(
+  "keeps the editor's tab locations on rotated sheet copies of a %i° definition",
+  (angle) => {
+    const p = newProject();
+    p.parts = [
+      makePart("plate", [
+        rectangle(48, 27),
+        {
+          ...rectangle(15, 8),
+          hole: true,
+          points: rectangle(15, 8).points.map(({ x, y }) => ({
+            x: x + 8,
+            y: y + 7,
+          })),
+        },
+      ]),
+    ];
+    const job = readJob(p),
+      def = job.parts[0],
+      sheet = job.sheets[0];
+    Object.assign(def, {
+      rotation: angle,
+      x: 4.12345,
+      y: -3.67891,
+      quantity: 3,
+    });
+    job.tabRules = {
+      width: 0.8,
+      count: 1,
+      automaticWidth: false,
+      minHoleArea: 0,
+    };
+    sheet.placements = [45, 90, 213].map((rotation, i) => ({
+      id: String(i),
+      partId: def.id,
+      x: 65 + i * 105,
+      y: 90,
+      scale: 1,
+      rotation,
+    }));
+    const editor = viewProject(job, { kind: "part", id: def.id });
+    const original = planForPosting(editor);
+    const placed = sheetProject(job, sheet.id),
+      preview = planForPosting(placed);
+    for (const index of [0, 1]) {
+      const reference = editableTabs(editor.parts[0], index, original);
+      expect(reference).toHaveLength(1);
+      for (const copy of placed.parts) {
+        const tabs = editableTabs(copy, index, preview);
+        expect(tabs).toHaveLength(1);
+        expect(tabs[0].position).toBeCloseTo(reference[0].position, 7);
+        expect(tabs[0].width).toEqual(reference[0].width);
+      }
+    }
+  },
+);
 describe("editable part cut handles", () => {
   it("moves automatic tabs into manual overrides while preserving widths and other locations", () => {
     const project = newProject(),

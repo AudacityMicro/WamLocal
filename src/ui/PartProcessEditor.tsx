@@ -9,6 +9,7 @@ export function PartProcessEditor({
   defaultLead,
   material,
   onChange,
+  placingTabs,
   onTabs,
   onEntry,
 }: {
@@ -17,6 +18,7 @@ export function PartProcessEditor({
   defaultLead: number;
   material?: JobMaterial;
   onChange: (p: Part) => void;
+  placingTabs: boolean;
   onTabs: () => void;
   onEntry: () => void;
 }) {
@@ -176,10 +178,8 @@ export function PartProcessEditor({
         <div className="button-row">
           <button
             disabled={!contour.closed}
-            onClick={() => {
-              update({ tabMode: "manual" });
-              onTabs();
-            }}
+            aria-pressed={placingTabs}
+            onClick={onTabs}
           >
             Place tabs on profile
           </button>
@@ -187,7 +187,7 @@ export function PartProcessEditor({
             Set pierce entry
           </button>
         </div>
-        {(contour.tabs ?? []).map((tab, index) => (
+        {contour.tabMode === "manual" && (contour.tabs ?? []).map((tab, index) => (
           <div className="tab-row" key={index}>
             <label>
               Location %
@@ -251,9 +251,10 @@ export function PartProcessEditor({
           </div>
         ))}
         <p className="micro">
-          Drag yellow handles to move tabs, blue circles to move lead-in
-          entries, and blue squares to adjust lead-in length. Open contours
-          start at their first endpoint.
+          {placingTabs ? "Click a closed profile to place a tab. Press Esc to finish."
+            : contour.tabMode === "manual" && !contour.tabs?.length
+              ? "No tabs placed on this contour. Choose Place tabs on profile, then click its edge."
+              : "Drag yellow handles to move tabs, blue circles to move lead-in entries, and blue squares to adjust lead-in length."}
         </p>
       </section>
     </SettingsScope>

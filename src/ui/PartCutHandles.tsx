@@ -14,6 +14,7 @@ export function PartCutHandles({
   part,
   project,
   preview,
+  placing = false,
   pixelsPerMm,
   onSelect,
   onChange,
@@ -21,6 +22,7 @@ export function PartCutHandles({
   part: Part;
   project: Project;
   preview: ReturnType<typeof planForPosting>;
+  placing?: boolean;
   pixelsPerMm: number;
   onSelect: (index: number) => void;
   onChange: (part: Part) => void;
@@ -103,6 +105,7 @@ export function PartCutHandles({
       ref={layer}
       tabIndex={-1}
       data-layer="part-cut-handles"
+      pointerEvents={placing ? "none" : undefined}
       onFocus={(e) => {
         const handle = (e.target as Element)
           .closest("[data-tab-handle]")
