@@ -64,6 +64,7 @@ export const MCP_TOOL_GROUPS = [
       "duplicate_parts",
       "place_part",
       "edit_placements",
+      "set_sheet_cut_picks",
       "remove_sheet",
       "nest_sheet",
       "export_job_svg",

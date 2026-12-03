@@ -45,7 +45,7 @@ New and Open create separate job tabs. **Ctrl+Tab / Ctrl+Shift+Tab** switch tabs
 - Per-contour kerf compensation, stock to leave, draggable tabs and lead-ins, lead overlap, and tangent-lead clearance around retaining bridges.
 - Inches/mm display toggle. Numeric fields accept calculations and compatible units: `1/8 in`, `(2+3)/2`, `2in * 3in`, or `1 in/s`. Enter or leaving the field calculates; Escape cancels.
 - G-code simulation with zoom, playback, stepping and seeking.
-- A bundled MCP server with 48 tools for saved jobs, imports, geometry, materials, nesting, simulation and posting.
+- A bundled MCP server with 49 tools for saved jobs, imports, geometry, materials, nesting, cut order, simulation and posting.
 
 ![Parts list with geometry thumbnails](docs/part-previews.png)
 
