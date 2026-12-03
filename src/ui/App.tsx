@@ -2785,6 +2785,10 @@ export default function App() {
                     controlsId={controlsId}
                     showLabels={showFileLabels}
                     showPaths={!!sheetToolpaths[sheet.id]}
+                    onCutPicks={(cutPicks) => editJob({
+                      ...job,
+                      sheets: job.sheets.map((s) => s.id === sheet.id ? { ...s, cutPicks } : s),
+                    })}
                     onShowPaths={(show) =>
                       setSheetToolpaths((p) => ({ ...p, [sheet.id]: show }))
                     }

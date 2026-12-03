@@ -189,12 +189,32 @@ export function JobSetup({
               <option value="inside-first">Holes and open cuts first</option>
               <option value="nearest">Nearest next cut</option>
               <option value="part-priority">Part priority</option>
+              <optgroup label="Across the sheet">
+                <option value="left-to-right">Left to right</option>
+                <option value="right-to-left">Right to left</option>
+                <option value="top-to-bottom">Top to bottom</option>
+                <option value="bottom-to-top">Bottom to top</option>
+                <option value="horizontal-zigzag">Horizontal zigzag</option>
+                <option value="vertical-zigzag">Vertical zigzag</option>
+              </optgroup>
+              <optgroup label="Contours">
+                <option value="inside-to-outside">Inside to outside</option>
+                <option value="outside-to-inside">Outside to inside</option>
+                <option value="pick-order">Pick order</option>
+              </optgroup>
             </select>
           </label>
         </SettingsScope>
         <p className="micro">
-          Enclosed cuts finish before the contour surrounding them, including
-          parts nested inside holes.
+          {cutOrder === "outside-to-inside"
+            ? "Surrounding contours cut first. Secure parts and slugs that still have cuts inside them."
+            : cutOrder === "pick-order"
+              ? "Use Pick cuts on each sheet to set its sequence. If you pick a surrounding contour first, secure the material inside it."
+              : cutOrder === "horizontal-zigzag"
+                ? "Start at the top and alternate left-to-right and right-to-left by row."
+                : cutOrder === "vertical-zigzag"
+                  ? "Start at the left and alternate top-to-bottom and bottom-to-top by column."
+                  : "Enclosed cuts finish before their surrounding contours."}
         </p>
         {cutOrder === "part-priority" && (
           <>

@@ -191,6 +191,15 @@ try {
   const orderedJob = await call("read_job", { file: "transfer.wam" });
   assert.equal(orderedJob.cutOrder, "part-priority");
   assert.equal(orderedJob.parts[0].cutPriority, 7);
+  const sheet = orderedJob.sheets[0];
+  const placementId = sheet.placements[0].id;
+  await call("configure_job", { file: "transfer.wam", cutOrder: "pick-order" });
+  await call("set_sheet_cut_picks", {
+    file: "transfer.wam", sheetId: sheet.id, picks: [{ placementId, contourIndex: 0 }],
+  });
+  const pickedJob = await call("read_job", { file: "transfer.wam" });
+  assert.equal(pickedJob.sheets[0].cutPicks[0].placementId, placementId);
+  assert.ok(pickedJob.sheets[0].cutPicks[0].geometryKey);
   assert.equal(inspected.sheets.length, 3);
   assert.ok(inspected.sheets[0].pierces.length);
   const posted = await call("post_all", { file: "multi.job.json" });

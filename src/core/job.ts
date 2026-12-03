@@ -66,6 +66,7 @@ export const placementSchema = z.object({
   scale: z.number().positive().max(1000),
 });
 export const sheetSchema = z.object({
+  cutPicks: projectSchema.shape.cutPicks,
   id: z.string().min(1),
   enforceSpacing: z.boolean().optional(),
   snapAlignment: z.boolean().optional(),
@@ -296,6 +297,7 @@ export function readJob(value: unknown): Job {
     sheets: [
       {
         id: "sheet-legacy",
+        cutPicks: old.cutPicks,
         name: "Sheet 1",
         materialId: material.id,
         stock: old.stock,
@@ -324,6 +326,34 @@ export function definitionContours(part: PartDefinition) {
     points: c.points.map((p) => ({ x: p.x - b.x, y: p.y - b.y })),
   }));
 }
+
+export function cutGeometryKey(contour: Project["parts"][number]["contours"][number]) {
+  const geometry = JSON.stringify([contour.closed, contour.points]);
+  let hash = 2166136261;
+  for (let i = 0; i < geometry.length; i++)
+    hash = Math.imul(hash ^ geometry.charCodeAt(i), 16777619);
+  return `${geometry.length}-${(hash >>> 0).toString(36)}`;
+}
+
+export function sheetCutPicks(job: Job, sheet: Sheet): NonNullable<Sheet["cutPicks"]> {
+  if (!sheet.cutPicks?.length) return [];
+  const definitions = new Map(job.parts.map((p) => [p.id, p]));
+  const placements = new Map(sheet.placements.map((p) => [p.id, p]));
+  const seen = new Map<string, Set<number>>();
+  return sheet.cutPicks.flatMap((pick) => {
+    const contours = definitions.get(placements.get(pick.placementId)?.partId ?? "")?.contours;
+    if (!contours) return [];
+    let index = pick.contourIndex;
+    if (pick.geometryKey && (!contours[index] || cutGeometryKey(contours[index]) !== pick.geometryKey))
+      index = contours.findIndex((c) => cutGeometryKey(c) === pick.geometryKey);
+    if (!contours[index]) return [];
+    const picked = seen.get(pick.placementId) ?? new Set<number>();
+    if (picked.has(index)) return [];
+    picked.add(index);
+    seen.set(pick.placementId, picked);
+    return [{ ...pick, contourIndex: index, geometryKey: pick.geometryKey ?? cutGeometryKey(contours[index]) }];
+  });
+}
 export function sheetProject(job: Job, sheetId: string): Project {
   const sheet = job.sheets.find((s) => s.id === sheetId);
   if (!sheet) throw Error("Unknown sheet");
@@ -336,6 +366,7 @@ export function sheetProject(job: Job, sheetId: string): Project {
     nesting: job.nesting,
     tabRules: job.tabRules,
     cutOrder: job.cutOrder,
+    cutPicks: job.cutOrder === "pick-order" ? sheetCutPicks(job, sheet) : undefined,
     stock: sheet.stock,
     bedOffset: sheet.wcs,
     material: machineProcess(job, material),

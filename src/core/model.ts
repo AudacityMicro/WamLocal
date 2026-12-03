@@ -18,7 +18,18 @@ export const contourRuleSchema = z.object({
   leadOutOverlap: leadLengthSchema,
 }).partial();
 export type ContourRules = z.infer<typeof contourRuleSchema>;
-export const cutOrderSchema = z.enum(["smallest", "inside-first", "nearest", "part-priority"]);
+export const cutOrderSchema = z.enum([
+  "smallest", "inside-first", "nearest", "part-priority",
+  "left-to-right", "right-to-left", "top-to-bottom", "bottom-to-top",
+  "inside-to-outside", "outside-to-inside", "pick-order",
+  "horizontal-zigzag", "vertical-zigzag",
+]);
+export const cutPicksSchema = z.array(z.object({
+  placementId: z.string().min(1),
+  contourIndex: z.number().int().nonnegative(),
+  geometryKey: z.string().max(64).optional(),
+})).max(20000);
+export type CutPicks = z.infer<typeof cutPicksSchema>;
 export const cutPrioritySchema = z.number().int().min(1).max(9999);
 export const DEFAULT_CUT_PRIORITY = 100;
 const tabRuleFields = z.object({
@@ -166,6 +177,7 @@ export const projectSchema = z
     nesting: nestingSchema.optional(),
     tabRules: tabRulesSchema.optional(),
     cutOrder: cutOrderSchema.optional(),
+    cutPicks: cutPicksSchema.optional(),
     stock: z.object({
       width: z.number().positive().max(460),
       height: z.number().positive().max(305),

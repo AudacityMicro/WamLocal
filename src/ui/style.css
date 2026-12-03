@@ -1433,6 +1433,20 @@ section h3 {
 .sheet-preview-svg [data-placement-id] {
   cursor: move;
 }
+.cut-pick-target {
+  cursor: crosshair;
+  fill: none;
+  pointer-events: stroke;
+  stroke: transparent;
+  stroke-width: 10;
+}
+.cut-pick-target:hover,
+.cut-pick-target:focus-visible {
+  stroke: #efad7677;
+}
+.cut-pick-target[aria-pressed="true"] {
+  stroke: #efad763f;
+}
 .sheet-preview-help {
   font-size: 10px;
   color: #8da9b5;

@@ -1,6 +1,12 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
-import { newJob, jobSchema, readJob, sheetProject } from "./job";
+import {
+  cutGeometryKey,
+  newJob,
+  jobSchema,
+  readJob,
+  sheetProject,
+} from "./job";
 import { makePart, rectangle, circle } from "./model";
 import { postJob, planForPosting } from "./postprocessor";
 import { inspectReferenceNc } from "./nc-inspect";
@@ -84,11 +90,28 @@ it("applies the saved cut strategy to preview, posting and simulation while pres
   };
   add("insert", 4, 32, 31, 100);
   add("distant", 6, 220, 70, 2);
+  job.sheets[0].cutPicks = [
+    {
+      placementId: "placement",
+      contourIndex: 0,
+      geometryKey: cutGeometryKey(job.parts[0].contours[0]),
+    },
+    { placementId: "distant", contourIndex: 0 },
+  ];
   for (const [strategy, expected] of [
     ["smallest", ["insert:0", "distant:0", "placement:1", "placement:0"]],
     ["inside-first", ["insert:0", "placement:1", "distant:0", "placement:0"]],
     ["nearest", ["insert:0", "placement:1", "placement:0", "distant:0"]],
     ["part-priority", ["distant:0", "insert:0", "placement:1", "placement:0"]],
+    [
+      "inside-to-outside",
+      ["insert:0", "placement:1", "distant:0", "placement:0"],
+    ],
+    [
+      "outside-to-inside",
+      ["placement:0", "distant:0", "placement:1", "insert:0"],
+    ],
+    ["pick-order", ["placement:0", "distant:0", "insert:0", "placement:1"]],
   ] as const) {
     const saved = readJob(
       JSON.parse(JSON.stringify({ ...job, cutOrder: strategy })),
@@ -114,6 +137,60 @@ it("applies the saved cut strategy to preview, posting and simulation while pres
       );
     });
   }
+});
+it("orders sheet placements by each direction and alternates rows and columns in zigzags", () => {
+  const job = fixture();
+  job.materials[0].lead = 0;
+  job.parts[0].contours = [rectangle(15, 15)];
+  const points = [
+    [30, 30],
+    [70, 30],
+    [110, 30],
+    [30, 70],
+    [70, 70],
+    [110, 70],
+  ];
+  job.parts[0].quantity = points.length;
+  job.sheets[0].placements = points
+    .map(([x, y], i) => ({
+      id: String(i + 1),
+      partId: job.parts[0].id,
+      x,
+      y,
+      rotation: 0,
+      scale: 1,
+    }))
+    .reverse();
+  for (const [strategy, expected] of [
+    ["left-to-right", "142536"],
+    ["right-to-left", "362514"],
+    ["top-to-bottom", "123456"],
+    ["bottom-to-top", "456123"],
+    ["horizontal-zigzag", "123654"],
+    ["vertical-zigzag", "145236"],
+  ] as const) {
+    job.cutOrder = strategy;
+    const plan = planForPosting(sheetProject(job, job.sheets[0].id));
+    expect(plan.operations.map((op) => op.partId).join("")).toBe(expected);
+  }
+});
+it("keeps a selected contour attached to its geometry when indexes change", () => {
+  const job = fixture();
+  const [perimeter, hole] = job.parts[0].contours;
+  job.cutOrder = "pick-order";
+  job.sheets[0].cutPicks = [
+    {
+      placementId: "placement",
+      contourIndex: 1,
+      geometryKey: cutGeometryKey(hole),
+    },
+  ];
+  job.parts[0].contours = [hole, perimeter];
+  expect(sheetProject(job, job.sheets[0].id).cutPicks?.[0].contourIndex).toBe(
+    0,
+  );
+  job.parts[0].contours = [perimeter];
+  expect(sheetProject(job, job.sheets[0].id).cutPicks).toEqual([]);
 });
 it("defaults posted filenames to the descriptive job name", () => {
   const job = fixture();

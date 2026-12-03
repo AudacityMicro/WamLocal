@@ -8,6 +8,7 @@ import {
   partDefinitionSchema,
   sheetSchema,
   sheetProject,
+  sheetCutPicks,
   viewProject,
   placedCount,
   type Job,
@@ -20,6 +21,7 @@ import {
   circle,
   contourSchema,
   cutOrderSchema,
+  cutPicksSchema,
   pointSchema,
   tabRulesPatchSchema,
   nestingSchema,
@@ -284,6 +286,23 @@ export function registerWorkbenchTools(server: McpServer, c: Context) {
           });
         }),
       ),
+  );
+  server.tool(
+    "set_sheet_cut_picks",
+    "Set the cut sequence for one sheet by listing placed contour references in click order. Use placement IDs and zero-based contour indexes from read_job. An empty list clears the picks. configure_job cutOrder=pick-order activates them.",
+    { file, sheetId: key, picks: cutPicksSchema },
+    async ({ file, sheetId, picks }) =>
+      c.serial(() => mutate(file, (job) => {
+        const sheet = job.sheets.find((s) => s.id === sheetId);
+        if (!sheet) throw Error("Unknown sheet");
+        const cutPicks = sheetCutPicks(job, { ...sheet, cutPicks: picks });
+        if (cutPicks.length !== picks.length)
+          throw Error("Each pick must identify a different contour on this sheet.");
+        return jobSchema.parse({
+          ...job,
+          sheets: job.sheets.map((s) => s.id === sheetId ? { ...s, cutPicks } : s),
+        });
+      })),
   );
   server.tool(
     "create_part",
