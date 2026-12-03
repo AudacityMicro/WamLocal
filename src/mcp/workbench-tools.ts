@@ -19,6 +19,7 @@ import {
   rectangle,
   circle,
   contourSchema,
+  cutOrderSchema,
   pointSchema,
   tabRulesPatchSchema,
   nestingSchema,
@@ -214,7 +215,7 @@ export function registerWorkbenchTools(server: McpServer, c: Context) {
   );
   server.tool(
     "configure_job",
-    "Change job naming, machine, material, stock, origin or nesting. Set tabRules.holes and tabRules.outer independently for tab width/count, lead length/shape and overlaps. minHoleArea and maxPartArea are in square millimetres. Partial fields preserve other settings.",
+    "Change job naming, machine, material, stock, origin, nesting or cut order. Set tabRules.holes and tabRules.outer independently for tab width/count, lead length/shape and overlaps. minHoleArea and maxPartArea are in square millimetres. Use edit_part to set part priorities.",
     {
       file,
       name: z.string().min(1).optional(),
@@ -225,6 +226,7 @@ export function registerWorkbenchTools(server: McpServer, c: Context) {
       workOrigin: sheetSchema.shape.workOrigin.optional(),
       workOriginReference: sheetSchema.shape.workOriginReference.optional(),
       tabRules: tabRulesPatchSchema.optional(),
+      cutOrder: cutOrderSchema.optional(),
       lead: z.number().min(0).max(30).optional(),
       leadStyle: z.enum(["arc", "straight"]).optional(),
       nesting: nestingSchema.partial().optional(),
@@ -249,6 +251,7 @@ export function registerWorkbenchTools(server: McpServer, c: Context) {
           return jobSchema.parse({
             ...job,
             sharedSetup: true,
+            cutOrder: a.cutOrder ?? job.cutOrder,
             nesting: a.nesting ? { ...job.nesting, ...a.nesting } : job.nesting,
             tabRules: a.tabRules
               ? {
@@ -348,7 +351,7 @@ export function registerWorkbenchTools(server: McpServer, c: Context) {
   );
   server.tool(
     "edit_part",
-    "Patch part name, quantity, scale/rotation, grain policy, stock-to-leave and process overrides without replacing unrelated geometry. resetFields removes optional overrides.",
+    "Patch part name, quantity, scale/rotation, grain policy, stock-to-leave, cut priority and process overrides. In part-priority mode, lower cutPriority values go first. resetFields removes optional overrides.",
     {
       file,
       partId: key,
@@ -357,7 +360,7 @@ export function registerWorkbenchTools(server: McpServer, c: Context) {
         .omit({ id: true, materialId: true, contours: true, stepSource: true })
         .partial(),
       resetFields: z
-        .array(z.enum(["stockToLeave", "process", "rotationPolicy", "locked"]))
+        .array(z.enum(["stockToLeave", "process", "rotationPolicy", "locked", "cutPriority"]))
         .default([]),
     },
     async (a) =>

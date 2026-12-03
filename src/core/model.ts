@@ -18,6 +18,9 @@ export const contourRuleSchema = z.object({
   leadOutOverlap: leadLengthSchema,
 }).partial();
 export type ContourRules = z.infer<typeof contourRuleSchema>;
+export const cutOrderSchema = z.enum(["smallest", "inside-first", "nearest", "part-priority"]);
+export const cutPrioritySchema = z.number().int().min(1).max(9999);
+export const DEFAULT_CUT_PRIORITY = 100;
 const tabRuleFields = z.object({
   ...tabDimensions,
   holes: contourRuleSchema.optional(),
@@ -91,6 +94,7 @@ export const materialSchema = z.object({
   leadOutOverlap: z.number().nonnegative().max(30).optional(),
 });
 export const partSchema = z.object({
+  cutPriority: cutPrioritySchema.optional(),
   stepSource: z
     .object({
       selected: z.string(),
@@ -161,6 +165,7 @@ export const projectSchema = z
     bedOffset: pointSchema.optional(),
     nesting: nestingSchema.optional(),
     tabRules: tabRulesSchema.optional(),
+    cutOrder: cutOrderSchema.optional(),
     stock: z.object({
       width: z.number().positive().max(460),
       height: z.number().positive().max(305),

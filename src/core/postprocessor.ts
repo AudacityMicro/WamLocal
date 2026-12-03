@@ -17,6 +17,7 @@ import { workOriginPoint } from "./work-origin";
 import { sheetCutFilenames } from "./cut-filename";
 import { overlapProfile } from "./lead-overlap";
 import { reserveTabLeads, tabLeadsClear, type TabMove } from "./tab-leads";
+import { orderCuts } from "./cut-order";
 
 export type CutOperation = {
   partId: string;
@@ -97,6 +98,16 @@ export function planForPosting(
     operations: CutOperation[] = [],
     moves: Move[] = [],
     pierces: Plan["pierces"] = [];
+  const contours: {
+    partId: string;
+    contourIndex: number;
+    start: Point;
+    end: Point;
+    plan: Plan["contourPlans"][number];
+    operations: CutOperation[];
+    pierces: Plan["pierces"];
+    tabs: Move[];
+  }[] = [];
   const issues = base.issues.filter(
     (s) =>
       !/pierce footprint|Compensated toolpath or lead extends|Toolpath exceeds/.test(
@@ -111,11 +122,13 @@ export function planForPosting(
   const designBounds = design.map((contours) =>
     bounds(contours.flatMap((c) => c.points)),
   );
-  let cursor: Point = { x: 0, y: 0 },
-    minutes = 0,
+  let minutes = 0,
     abrasiveGrams = 0;
   for (const cp of base.contourPlans) {
     const { contour, process, partId } = cp;
+    const contourOperations: CutOperation[] = [];
+    const contourPierces: Plan["pierces"] = [];
+    let groupEnd: Point | undefined;
     const own = project.parts.find((p) => p.id === partId)!;
     const centerAllowed =
       !cp.moves.some((m) => m.kind === "tab") &&
@@ -373,12 +386,8 @@ export function planForPosting(
             exitLength * 0.995)
       )
         issues.push("Lead length reduced to remain within scrap.");
-      pierces.push({ point: start, radius, partId, warning });
-      moves.push(
-        { from: cursor, to: start, kind: "rapid", partId },
-        ...cutting,
-      );
-      operations.push({
+      contourPierces.push({ point: start, radius, partId, warning });
+      contourOperations.push({
         partId,
         contourIndex: cp.contourIndex,
         entry,
@@ -387,7 +396,7 @@ export function planForPosting(
         moves: cutting,
         ...(cp.pierceOnly ? { pierceOnly: true } : {}),
       });
-      cursor = exit;
+      groupEnd = exit;
       const cuttingMinutes = cutting.reduce(
         (n, m) => n + distance(m.from, m.to) / (m.feed ?? process.feed),
         0,
@@ -445,8 +454,39 @@ export function planForPosting(
           );
       }
     }
+    if (groupEnd)
+      contours.push({
+        partId,
+        contourIndex: cp.contourIndex,
+        start: contourOperations[0].start,
+        end: groupEnd,
+        plan: cp,
+        operations: contourOperations,
+        pierces: contourPierces,
+        tabs: segments.filter((m) => m.kind === "tab"),
+      });
+  }
+  let cursor = {
+    x: -(project.bedOffset?.x ?? 0),
+    y: -(project.bedOffset?.y ?? 0),
+  };
+  const orderedContours = orderCuts(contours, project);
+  for (const group of orderedContours) {
+    for (const operation of group.operations) {
+      moves.push({
+        from: cursor,
+        to: operation.start,
+        kind: "rapid",
+        partId: group.partId,
+      });
+      for (const move of operation.moves) moves.push(move);
+      operations.push(operation);
+      cursor = operation.moves.at(-1)?.to ?? operation.start;
+    }
+    cursor = group.end;
+    for (const pierce of group.pierces) pierces.push(pierce);
     // Tabs are drawn as gaps, and are never emitted as powered motion.
-    moves.push(...segments.filter((m) => m.kind === "tab"));
+    for (const tab of group.tabs) moves.push(tab);
   }
   const cuttingPoints = moves
     .filter((m) => m.kind !== "rapid")
@@ -475,8 +515,13 @@ export function planForPosting(
     })
   )
     issues.push("Toolpath exceeds the machine cutting area.");
+  const emitted = new Set(orderedContours.map((group) => group.plan));
   return {
     ...base,
+    contourPlans: [
+      ...emitted,
+      ...base.contourPlans.filter((cp) => !emitted.has(cp)),
+    ],
     operations,
     moves,
     pierces,

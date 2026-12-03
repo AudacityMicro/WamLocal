@@ -12,6 +12,8 @@ import {
   type MaterialLibrary,
 } from "../core/job";
 import { setPartQuantity } from "../core/job-ops";
+import { cutOrderSchema, DEFAULT_CUT_PRIORITY } from "../core/model";
+import { SettingsScope } from "./SettingDefaults";
 
 export function JobSetup({
   job,
@@ -47,6 +49,7 @@ export function JobSetup({
   onPost: () => void;
 }) {
   const [selected, select] = useState<string>();
+  const cutOrder = job.cutOrder ?? "smallest";
   const part = job.parts.find((p) => p.id === selected) ?? job.parts[0];
   const materials = [
     ...job.materials,
@@ -160,6 +163,69 @@ export function JobSetup({
         library={library}
         onChange={onChange}
       />
+      <details className="job-nesting-options" open>
+        <summary>Cut order</summary>
+        <SettingsScope
+          title="Job defaults"
+          values={{ "job.cutOrder": cutOrder }}
+          fallbacks={{ "job.cutOrder": "smallest" }}
+          onRevert={(_, value) =>
+            onChange({ ...job, cutOrder: cutOrderSchema.parse(value) })
+          }
+        >
+          <label className="field">
+            <span>Cut sequence</span>
+            <select
+              data-default-key="job.cutOrder"
+              value={cutOrder}
+              onChange={(e) =>
+                onChange({
+                  ...job,
+                  cutOrder: cutOrderSchema.parse(e.target.value),
+                })
+              }
+            >
+              <option value="smallest">Smallest contours first</option>
+              <option value="inside-first">Holes and open cuts first</option>
+              <option value="nearest">Nearest next cut</option>
+              <option value="part-priority">Part priority</option>
+            </select>
+          </label>
+        </SettingsScope>
+        <p className="micro">
+          Enclosed cuts finish before the contour surrounding them, including
+          parts nested inside holes.
+        </p>
+        {cutOrder === "part-priority" && (
+          <>
+            <p className="micro">
+              Lower numbers cut first. Ties follow sheet placement order.
+            </p>
+            <div className="nesting-option-fields">
+              {job.parts.map((p) => (
+                <label key={p.id} className="field">
+                  <span>{p.name}</span>
+                  <NumericInput
+                    aria-label={`Cut priority ${p.name}`}
+                    integer
+                    min={1}
+                    max={9999}
+                    value={p.cutPriority ?? DEFAULT_CUT_PRIORITY}
+                    onChange={(cutPriority) =>
+                      onChange({
+                        ...job,
+                        parts: job.parts.map((part) =>
+                          part.id === p.id ? { ...part, cutPriority } : part,
+                        ),
+                      })
+                    }
+                  />
+                </label>
+              ))}
+            </div>
+          </>
+        )}
+      </details>
       {nestingPanel && (
         <details className="job-nesting-options" open>
           <summary>Nesting options</summary>

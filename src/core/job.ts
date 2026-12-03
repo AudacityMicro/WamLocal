@@ -92,6 +92,7 @@ export const jobSchema = z
     nesting: projectSchema.shape.nesting,
     sharedSetup: z.boolean().optional(),
     tabRules: tabRulesSchema.optional(),
+    cutOrder: projectSchema.shape.cutOrder,
     materials: z.array(jobMaterialSchema).min(1).max(5000),
     parts: z.array(partDefinitionSchema).max(2000),
     sheets: z.array(sheetSchema).min(1).max(500),
@@ -284,6 +285,7 @@ export function readJob(value: unknown): Job {
     machine: old.machine,
     materials: [material],
     tabRules: old.tabRules,
+    cutOrder: old.cutOrder,
     parts: old.parts.map((p) => ({
       ...p,
       x: 0,
@@ -333,6 +335,7 @@ export function sheetProject(job: Job, sheetId: string): Project {
     machineSettings: job.machineSettings,
     nesting: job.nesting,
     tabRules: job.tabRules,
+    cutOrder: job.cutOrder,
     stock: sheet.stock,
     bedOffset: sheet.wcs,
     material: machineProcess(job, material),

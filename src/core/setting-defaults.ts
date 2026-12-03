@@ -15,6 +15,7 @@ import { defaultTabWidth, minimumHoleTabArea } from "./tab-defaults";
 import { searchSettings } from "./nesting-search";
 import {
   partSchema,
+  cutOrderSchema,
   contourSchema,
   contourRuleSchema,
   type Part,
@@ -236,6 +237,7 @@ export function applyNewJobDefaults(job: Job, library: MaterialLibrary): Job {
       ? { nameMode: "auto", nameUnits: library.displayUnits ?? "mm" }
       : {}),
     nesting,
+    cutOrder: cutOrderSchema.safeParse(d["job.cutOrder"]).data ?? job.cutOrder,
     materials: selected ? [selected] : job.materials,
     tabRules: selected ? materialTabDefaults(selected) : job.tabRules,
     sheets: job.sheets.map((s) => ({

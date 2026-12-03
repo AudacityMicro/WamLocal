@@ -186,6 +186,11 @@ try {
   const rules = (await call("read_job", { file: "transfer.wam" })).tabRules;
   assert.deepEqual(rules.holes, { count: 0, lead: 2, leadStyle: "straight" });
   assert.deepEqual(rules.outer, { width: 0.8 });
+  await call("configure_job", { file: "transfer.wam", cutOrder: "part-priority" });
+  await call("edit_part", { file: "transfer.wam", partId: "job-part", changes: { cutPriority: 7 } });
+  const orderedJob = await call("read_job", { file: "transfer.wam" });
+  assert.equal(orderedJob.cutOrder, "part-priority");
+  assert.equal(orderedJob.parts[0].cutPriority, 7);
   assert.equal(inspected.sheets.length, 3);
   assert.ok(inspected.sheets[0].pierces.length);
   const posted = await call("post_all", { file: "multi.job.json" });

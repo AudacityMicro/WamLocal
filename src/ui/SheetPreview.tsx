@@ -96,6 +96,7 @@ export function SheetPreview({
     svg = useRef<SVGSVGElement>(null),
     patternId = useId().replace(/:/g, "");
   const [simulating, setSimulating] = useState(false);
+  const [showOrder, setShowOrder] = useState(false);
   const [addPartId, setAddPartId] = useState("");
   const [alignmentGuides, setAlignmentGuides] = useState<Partial<Point>>({});
   const availableParts = job.parts.filter(
@@ -135,8 +136,8 @@ export function SheetPreview({
   const selectedSet = new Set(selectedIds);
   const project = useMemo(() => sheetProject(job, sheet.id), [job, sheet.id]);
   const paths = useMemo(
-    () => (showPaths ? plan(project) : null),
-    [project, showPaths],
+    () => (showPaths || showOrder ? plan(project) : null),
+    [project, showPaths, showOrder],
   );
   const parts = draft?.parts ?? project.parts;
   const selected = parts.find((p) => p.id === selectedId),
@@ -345,6 +346,15 @@ export function SheetPreview({
             onChange={(e) => onShowPaths(e.target.checked)}
           />
           Show toolpaths
+        </label>
+        <label className="check">
+          <input
+            type="checkbox"
+            aria-label={`Show cut order ${sheet.name}`}
+            checked={showOrder}
+            onChange={(e) => setShowOrder(e.target.checked)}
+          />
+          Show cut order
         </label>
         <button
           onClick={() => onNest(sheet.id)}
@@ -737,6 +747,25 @@ export function SheetPreview({
                     stroke={p.warning ? "#ec996d" : "#a1dfc1"}
                     strokeWidth=".4"
                   />
+                ))}
+              </g>
+            )}
+            {showOrder && !draft && paths && (
+              <g data-layer="cut-order" pointerEvents="none">
+                {paths.operations.map((op, index) => (
+                  <text
+                    key={index}
+                    x={op.start.x + 4 / pixelsPerMm}
+                    y={op.start.y - 4 / pixelsPerMm}
+                    fontSize={11 / pixelsPerMm}
+                    fontWeight={700}
+                    fill="#fff0d8"
+                    stroke="#131b20"
+                    strokeWidth={3 / pixelsPerMm}
+                    paintOrder="stroke"
+                  >
+                    {index + 1}
+                  </text>
                 ))}
               </g>
             )}
