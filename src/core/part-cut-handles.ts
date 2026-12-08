@@ -3,19 +3,20 @@ import { contourProcess } from "./tab-defaults";
 import { distance, transformed } from "./geometry";
 import { closestOnPath, pointOnPath } from "./path-math";
 import type { planForPosting } from "./postprocessor";
-type Preview = ReturnType<typeof planForPosting>;
+type Preview = Pick<ReturnType<typeof planForPosting>, "contourPlans">;
+export type ContourTabs = NonNullable<Contour["tabs"]>;
 
 /** Project compensated automatic gaps onto the editable source contour. */
 export function editableTabs(
   part: Part,
   index: number,
   preview: Preview,
-): NonNullable<Contour["tabs"]> {
+  points?: Point[],
+): ContourTabs {
   const raw = part.contours[index];
   if (!raw.closed || raw.tabMode === "none") return [];
-  if (raw.tabMode === "manual") return structuredClone(raw.tabs ?? []);
-  const contour = transformed(part)[index],
-    groups: Point[][] = [];
+  if (raw.tabMode === "manual") return raw.tabs ?? [];
+  const groups: Point[][] = [];
   for (const cp of preview.contourPlans.filter(
     (cp) => cp.partId === part.id && cp.contourIndex === index,
   )) {
@@ -34,12 +35,11 @@ export function editableTabs(
   const process = preview.contourPlans.find(
     (cp) => cp.partId === part.id && cp.contourIndex === index,
   )?.process;
-  return groups.map((points) => ({
-    position: closestOnPath(
-      contour.points,
-      true,
-      pointOnPath(points, false, 0.5),
-    ).fraction,
+  if (!groups.length) return [];
+  const profile = points ?? transformed(part)[index].points;
+  return groups.map((gap) => ({
+    position: closestOnPath(profile, true, pointOnPath(gap, false, 0.5))
+      .fraction,
     width: process?.tabWidth ?? 0.254,
   }));
 }
@@ -63,9 +63,9 @@ export function moveCutHandle(
   drag: CutDrag,
   at: Point,
   project: Project,
+  profile = transformed(part)[drag.contourIndex].points,
 ): Part {
-  const contour = transformed(part)[drag.contourIndex],
-    raw = part.contours[drag.contourIndex];
+  const raw = part.contours[drag.contourIndex];
   if (
     !raw.closed ||
     (drag.kind === "lead" && (raw.cut ?? part.cut) === "centerline")
@@ -73,7 +73,7 @@ export function moveCutHandle(
     return part;
   let change: Partial<Contour>;
   if (drag.kind === "tab") {
-    const fraction = closestOnPath(contour.points, true, at).fraction;
+    const fraction = closestOnPath(profile, true, at).fraction;
     change = {
       tabMode: "manual",
       tabs: drag.tabs.map((t, i) =>
@@ -82,14 +82,14 @@ export function moveCutHandle(
     };
   } else if (drag.kind === "entry")
     change = {
-      startPosition: closestOnPath(contour.points, true, {
+      startPosition: closestOnPath(profile, true, {
         x: at.x - (drag.offset?.x ?? 0),
         y: at.y - (drag.offset?.y ?? 0),
       }).fraction,
     };
   else {
     const entry =
-      drag.entryPoint ?? pointOnPath(contour.points, true, drag.entryFraction);
+      drag.entryPoint ?? pointOnPath(profile, true, drag.entryFraction);
     at = { x: at.x - (drag.offset?.x ?? 0), y: at.y - (drag.offset?.y ?? 0) };
     const style = contourProcess(project, part, raw).leadStyle;
     const length =

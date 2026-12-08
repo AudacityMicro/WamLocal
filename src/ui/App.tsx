@@ -12,6 +12,8 @@ import { saveJobMaterialProfiles } from "../core/job-material-actions";
 import { McpPage } from "./McpPage";
 import { JobActions } from "./JobActions";
 import { PartCutHandles } from "./PartCutHandles";
+import { PartTabEditor } from "./PartTabEditor";
+import { editableTabs } from "../core/part-cut-handles";
 import { contourCutDefaults } from "../core/tab-defaults";
 import { NumericInput } from "./NumericInput";
 import { SettingDefaultsProvider, SettingsScope } from "./SettingDefaults";
@@ -347,10 +349,15 @@ export default function App() {
     library.machines,
     library.defaultMachine,
   ]);
-  const [contourIndex, setContourIndex] = useState(-1);
+  const [cutSelection, setCutSelection] = useState<{ contour: number; tab: number | null }>({ contour: -1, tab: null });
+  function selectCut(contour: number, tab: number | null = null) {
+    setCutSelection({ contour, tab });
+  }
   const [partPanel, setPartPanel] = useState<"geometry" | "cuts" | "process">(
     "geometry",
   );
+  const contourIndex = cutSelection.contour < 0 && partPanel === "cuts" && definition?.contours.length === 1
+    ? 0 : cutSelection.contour;
   const partReturn = useRef<{
     mode: Mode;
     view: JobView;
@@ -512,7 +519,7 @@ export default function App() {
     }
   }, [mode, definition?.id]);
   const preview = useMemo(() => {
-    const empty = { moves: [], cutLength: 0, abrasiveGrams: 0, minutes: 0, issues: [], pierces: [] };
+    const empty: ReturnType<typeof plan> = { operations: [], contourPlans: [], moves: [], cutLength: 0, abrasiveGrams: 0, minutes: 0, issues: [], pierces: [] };
     if (!needsPreview) return empty;
     try {
       const result = plan(project);
@@ -529,6 +536,26 @@ export default function App() {
       return { ...empty, issues: [String(e)] };
     }
   }, [needsPreview, project, origin.x, origin.y, cuttingArea.width, cuttingArea.height]);
+  const cutPart = definition && mode === "part" && partPanel === "cuts" ? project.parts[0] : undefined;
+  const tabsByContour = useMemo(() => cutPart
+    ? transformed(cutPart).map((c, i) => editableTabs(cutPart, i, preview, c.points))
+    : [], [cutPart, preview]);
+  const contourTabs = tabsByContour[contourIndex] ?? [];
+  const cutContour = cutPart?.contours[contourIndex];
+  function editPartContours(next: Part) {
+    editJob({ ...job, parts: job.parts.map(p => p.id === next.id ? { ...p, contours: next.contours } : p) });
+  }
+  function changeCutContour(index: number, change: Partial<Part["contours"][number]>) {
+    if (!cutPart?.contours[index]) return;
+    editPartContours({ ...cutPart, contours: cutPart.contours.map((c, i) => i === index ? { ...c, ...change } : c) });
+  }
+  function deleteTab(ci: number, index: number | null) {
+    const tabs = tabsByContour[ci];
+    if (index === null || !tabs?.[index]) return;
+    changeCutContour(ci, { tabMode: "manual", tabs: tabs.filter((_, i) => i !== index) });
+    selectCut(ci);
+    setTool("select");
+  }
   const material = (
     key: keyof Project["material"],
     value: number | string | boolean,
@@ -679,9 +706,10 @@ export default function App() {
   }
   function openView(next: JobView) {
     if (next.kind === "part") {
-      if (mode !== "part")
+      if (mode !== "part") {
         partReturn.current = { mode, view: activeView, zoom, pan };
-      setPartPanel("geometry");
+        setPartPanel("geometry");
+      }
       fitPart(job.parts.find((p) => p.id === next.id));
     }
     if (next.kind === "sheet" && mode === "part") {
@@ -693,7 +721,7 @@ export default function App() {
     setControlsId(null);
     setDraft([]);
     setTool("select");
-    setContourIndex(-1);
+    selectCut(-1);
     setPlaying(false);
     setMode(next.kind === "part" ? "part" : "job");
   }
@@ -787,6 +815,7 @@ export default function App() {
   }
   function undo() {
     if (history.length) {
+      selectCut(contourIndex);
       setFuture((f) => [job, ...f]);
       setJob(history[history.length - 1]);
       setHistory((h) => h.slice(0, -1));
@@ -795,6 +824,7 @@ export default function App() {
   function redo() {
     if (future.length) {
       setHistory((h) => [...h, job]);
+      selectCut(contourIndex);
       setJob(future[0]);
       setFuture((f) => f.slice(1));
     }
@@ -865,7 +895,7 @@ export default function App() {
     setPartPanel(doc.partPanel);
     setActiveDocumentId(doc.id);
     setSheetSelection({ sheetId: "", ids: [] });
-    setContourIndex(-1);
+    selectCut(-1);
     setPostReport(null);
     setMaterialEditor(null);
     partReturn.current = null;
@@ -905,7 +935,7 @@ export default function App() {
     setActiveDocumentId(documentId);
     activateJob(loaded, path, doc.savedSnapshot);
     setSheetSelection({ sheetId: "", ids: [] });
-    setContourIndex(-1);
+    selectCut(-1);
     setPostReport(null);
     setMaterialEditor(null);
     setPartPanel("geometry");
@@ -1518,7 +1548,7 @@ export default function App() {
     if (svg.current) observer.observe(svg.current);
     measure();
     return () => observer.disconnect();
-  }, [zoom, pan.x, pan.y, project.stock.width, project.stock.height]);
+  }, [mode, zoom, pan.x, pan.y, project.stock.width, project.stock.height]);
   useEffect(() => {
     const copy = (e: ClipboardEvent) => {
       if (document.querySelector("dialog[open]")) return;
@@ -1628,7 +1658,9 @@ export default function App() {
         duplicate();
       } else if (e.key === "Delete" || e.key === "Backspace") {
         e.preventDefault();
-        remove();
+        if (mode === "part" && partPanel === "cuts") {
+          if (!e.repeat) deleteTab(contourIndex, cutSelection.tab);
+        } else remove();
       } else if (e.key === "Escape") {
         setDraft([]);
         setTool("select");
@@ -2011,31 +2043,28 @@ export default function App() {
               <aside
                 className={`inspector ${mode === "job" ? "job-sidebar" : ""}`}
               >
-                <div className="panel-heading">
+                {mode !== "part" && <div className="panel-heading">
                   <span>WORKSPACE</span>
                   <Settings2 size={14} />
-                </div>
-                {mode === "part" && (
-                  <div className="part-editor-context">
-                    <button onClick={closePart}>Done editing</button>
-                    <b>{definition?.name}</b>
-                  </div>
-                )}
-                <h2>
-                  {
+                </div>}
+                <div className={mode === "part" ? "part-editor-context" : undefined}>
+                  <h2>
                     {
-                      job: "Jobs",
-                      sheets: "Sheets",
-                      library: "Presets",
-                      part: "Part editor",
-                      nest: "Sheet nesting",
-                      paths: "Cut strategy",
-                      material: "Material setup",
-                      mcp: "MCP connection",
-                      machine: "Machine settings",
-                    }[mode]
-                  }
-                </h2>
+                      {
+                        job: "Jobs",
+                        sheets: "Sheets",
+                        library: "Presets",
+                        part: "Part editor",
+                        nest: "Sheet nesting",
+                        paths: "Cut strategy",
+                        material: "Material setup",
+                        mcp: "MCP connection",
+                        machine: "Machine settings",
+                      }[mode]
+                    }
+                  </h2>
+                  {mode === "part" && <button onClick={closePart}>Done editing</button>}
+                </div>
                 {mode === "part" && (
                   <div
                     className="part-editor-tabs"
@@ -2054,6 +2083,7 @@ export default function App() {
                         role="tab"
                         aria-selected={partPanel === key}
                         onClick={() => {
+                          selectCut(contourIndex);
                           setPartPanel(key);
                           setTool("select");
                         }}
@@ -2146,7 +2176,7 @@ export default function App() {
                   />
                 ) : (
                   <>
-                    <section>
+                    {!(mode === "part" && partPanel === "cuts") && <section>
                       <h3>
                         {activeSheet ? "MACHINE & STOCK" : "PART WORKSPACE"}
                       </h3>
@@ -2183,7 +2213,7 @@ export default function App() {
                           </p>
                         </>
                       ) : null}
-                    </section>
+                    </section>}
                     {mode === "nest" ? (
                       <section>
                         <h3>
@@ -2353,7 +2383,7 @@ export default function App() {
                             part={project.parts[0]}
                             onChange={(p) => {
                               edit({ ...project, parts: [p] });
-                              setContourIndex(0);
+                              selectCut(0);
                             }}
                           />
                         )}
@@ -2409,6 +2439,26 @@ export default function App() {
                             : material(key as keyof Project["material"], v)
                         }
                       >
+                        <PartTabEditor
+                          contour={cutContour}
+                          contourIndex={contourIndex}
+                          tabs={contourTabs}
+                          tabIndex={cutSelection.tab}
+                          placing={tool === "tabs"}
+                          hasClosedContour={project.parts[0].contours.some(c => c.closed)}
+                          material={job.materials.find(m => m.id === definition.materialId)}
+                          defaultWidth={contourCutDefaults(project.parts[0].process ?? project.material, project.tabRules, cutContour?.hole ? "holes" : "outer").width}
+                          onTogglePlace={() => {
+                            setTool(tool === "tabs" ? "select" : "tabs");
+                            setSelected(definition.id);
+                          }}
+                          onSelect={(tab) => {
+                            selectCut(contourIndex, tab);
+                            setTool("select");
+                          }}
+                          onChange={change => changeCutContour(contourIndex, change)}
+                          onDelete={() => deleteTab(contourIndex, cutSelection.tab)}
+                        />
                         <div className="field-grid">
                           <NumberField
                             label="Stock to leave"
@@ -2470,17 +2520,10 @@ export default function App() {
                           part={project.parts[0]}
                           tabRules={project.tabRules}
                           baseProcess={project.parts[0].process ?? project.material}
-                          selected={Math.min(
-                            contourIndex,
-                            project.parts[0].contours.length - 1,
-                          )}
-                          onChange={(p) => edit({ ...project, parts: [p] })}
-                          placingTabs={tool === "tabs"}
-                          onTabs={() => {
-                            setTool("tabs");
-                            setSelected(definition.id);
-                          }}
+                          selected={contourIndex}
+                          onChange={editPartContours}
                           onEntry={() => {
+                            selectCut(contourIndex);
                             setTool("entry");
                             setSelected(definition.id);
                           }}
@@ -3068,6 +3111,7 @@ export default function App() {
                         return;
                       }
                       if (tool === "tabs" || tool === "entry") return;
+                      if (cutPart) selectCut(-1);
                       setSelected(null);
                       setControlsId(null);
                     }}
@@ -3352,42 +3396,23 @@ export default function App() {
                                   return notify(
                                     "Tabs and movable entry points require a closed contour",
                                   );
-                                setContourIndex(nearest.index);
+                                selectCut(nearest.index);
                                 if (tool !== "tabs" && tool !== "entry") return;
                                 const target = p.contours[nearest.index];
-                                const change =
-                                  tool === "tabs"
-                                    ? {
-                                        tabMode: "manual" as const,
-                                        tabs: [
-                                          ...(target.tabMode === "manual" ? target.tabs ?? [] : []),
-                                          {
-                                            position: nearest.fraction,
-                                            width: Math.max(
-                                              0.01,
-                                              contourCutDefaults(p.process ?? project.material, project.tabRules, target.hole ? "holes" : "outer").width,
-                                            ),
-                                          },
-                                        ],
-                                      }
-                                    : { startPosition: nearest.fraction };
-                                edit({
-                                  ...project,
-                                  parts: project.parts.map((q) =>
-                                    q.id === p.id
-                                      ? {
-                                          ...q,
-                                          contours: q.contours.map((c, j) =>
-                                            j === nearest.index
-                                              ? { ...c, ...change }
-                                              : c,
-                                          ),
-                                        }
-                                      : q,
-                                  ),
-                                });
+                                if (tool === "tabs") {
+                                  const tabs = tabsByContour[nearest.index];
+                                  if (tabs.length >= 100) return notify("A contour can have up to 100 tabs.");
+                                  const width = contourCutDefaults(p.process ?? project.material, project.tabRules, target.hole ? "holes" : "outer").width;
+                                  changeCutContour(nearest.index, {
+                                    tabMode: "manual",
+                                    tabs: [...tabs, { position: nearest.fraction, width: Math.max(0.01, width) }],
+                                  });
+                                  selectCut(nearest.index, tabs.length);
+                                } else {
+                                  changeCutContour(nearest.index, { startPosition: nearest.fraction });
+                                  setTool("select");
+                                }
                                 setSelected(p.id);
-                                if (tool === "entry") setTool("select");
                                 return;
                               }
                               if (tool === "pen") return;
@@ -3441,7 +3466,7 @@ export default function App() {
                                 {String(i + 1).padStart(2, "0")} / {p.name}
                               </text>
                             ) : null}
-                            {p.id === selected && controlsId !== p.id ? (
+                            {p.id === selected && controlsId !== p.id && !cutPart ? (
                               <rect
                                 x={partBounds(p).x - 1.5}
                                 y={partBounds(p).y - 1.5}
@@ -3514,31 +3539,6 @@ export default function App() {
                           }}
                         />
                       ) : null}
-                      {definition && partPanel === "cuts"
-                        ? project.parts.map((p) => (
-                            <PartCutHandles
-                              key={p.id}
-                              placing={tool === "tabs" || tool === "entry"}
-                              part={p}
-                              project={project}
-                              preview={preview as ReturnType<typeof plan>}
-                              pixelsPerMm={pixelsPerMm}
-                              onSelect={(index) => {
-                                setContourIndex(index);
-                                setSelected(p.id);
-                                setTool("select");
-                              }}
-                              onChange={(next) =>
-                                edit({
-                                  ...project,
-                                  parts: project.parts.map((q) =>
-                                    q.id === p.id ? next : q,
-                                  ),
-                                })
-                              }
-                            />
-                          ))
-                        : null}
                       {definition &&
                       project.parts[0]?.contours[contourIndex] ? (
                         <path
@@ -3593,6 +3593,26 @@ export default function App() {
                             />
                           ))
                         : null}
+                      {cutPart && (
+                        <PartCutHandles
+                          key={cutPart.id}
+                          placing={tool === "tabs" || tool === "entry"}
+                          part={cutPart}
+                          project={project}
+                          preview={preview}
+                          tabsByContour={tabsByContour}
+                          selectedTab={cutSelection.tab}
+                          selectedContour={contourIndex}
+                          onDeleteTab={deleteTab}
+                          pixelsPerMm={pixelsPerMm}
+                          onSelect={(index, tab) => {
+                            selectCut(index, tab);
+                            setSelected(cutPart.id);
+                            setTool("select");
+                          }}
+                          onChange={editPartContours}
+                        />
+                      )}
                       {draft.length ? (
                         <polyline
                           points={draft.map((p) => `${p.x},${p.y}`).join(" ")}
@@ -3613,10 +3633,12 @@ export default function App() {
                     <div className="canvas-help">
                       <span className="green-dot" />
                       Display units: {u.unit}{" "}
-                      <span>
+                      {cutPart ? <span>{tool === "tabs" ? "Click an edge to add a tab · Esc to finish"
+                        : tool === "entry" ? "Click an edge to set the pierce entry"
+                        : "Drag yellow handles to move tabs · Delete removes the selected tab"}</span> : <span>
                         Double-click a part for rotate/actions · Alt + drag to
                         pan
-                      </span>
+                      </span>}
                     </div>
                   )}
                   <div className="view-controls">

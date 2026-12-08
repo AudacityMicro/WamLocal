@@ -8,13 +8,13 @@
 }
 .part-editor-context {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
   gap: 12px;
-  margin-bottom: 16px;
+  margin-bottom: 4px;
 }
-.part-editor-context > b {
-  font-size: 14px;
-  overflow-wrap: anywhere;
+.part-editor-context h2 {
+  margin: 0;
 }
 .part-editor-tabs {
   display: grid;
@@ -255,24 +255,51 @@
   color: #b99484;
   padding: 8px 0 0;
 }
-.tab-row {
+.tab-editor-heading {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
+  justify-content: space-between;
   gap: 6px;
-  margin: 12px 0;
+  margin-bottom: 10px;
 }
-.tab-row label {
+.tab-editor-heading h3 {
+  margin: 0;
+  text-transform: uppercase;
+}
+.part-tab-editor button {
+  padding: 5px 8px;
+  font-size: 11px;
+}
+.tab-contour-name, .tab-place-hint {
+  font-size: 12px;
+  margin: 6px 0 12px;
+}
+.tab-choices {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-bottom: 9px;
+}
+.part-tab-editor button[aria-pressed="true"] {
+  color: #ffdf86;
+  background: #373128;
+  border-color: #a78f54;
+}
+.selected-tab-editor {
+  border-left: 2px solid #e8c36e;
+  background: #202b30;
+  padding: 9px;
+  margin-bottom: 8px;
+}
+.selected-tab-editor .field {
   min-width: 0;
-  flex: 1;
-  font-size: 10px;
-  color: #a7b5ba;
+  margin-bottom: 0;
 }
-.tab-row input {
-  margin-top: 4px;
-  padding: 6px;
+.selected-tab-editor strong, .tab-place-hint {
+  color: #ffdf86;
 }
-.tab-row button {
-  padding: 7px;
+.selected-tab-editor button {
+  color: #efb4a7;
 }
 .part-action-bar {
   display: flex;

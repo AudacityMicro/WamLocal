@@ -2,6 +2,7 @@
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { editableTabs } from "../core/part-cut-handles";
 import { PartCutHandles } from "./PartCutHandles";
 import { newProject, makePart, rectangle } from "../core/model";
 import { planForPosting } from "../core/postprocessor";
@@ -57,7 +58,8 @@ async function pointer(el: Element, type: string, x: number, y: number) {
 async function fixture(tabs = 2) {
   const project = newProject(),
     part = makePart("plate", [rectangle(40, 30)], 30, 30),
-    commit = vi.fn();
+    commit = vi.fn(),
+    deleteTab = vi.fn();
   project.parts = [part];
   project.material = {
     ...project.material,
@@ -73,6 +75,10 @@ async function fixture(tabs = 2) {
           part={part}
           project={project}
           preview={preview}
+          tabsByContour={[editableTabs(part, 0, preview)]}
+          selectedTab={null}
+          selectedContour={0}
+          onDeleteTab={deleteTab}
           pixelsPerMm={1}
           onSelect={vi.fn()}
           onChange={commit}
@@ -80,8 +86,35 @@ async function fixture(tabs = 2) {
       </svg>,
     ),
   );
-  return { project, part, preview, commit };
+  return { project, part, preview, commit, deleteTab };
 }
+it.each(["Delete", "Backspace"])(
+  "routes %s to the focused tab and consumes key repeats",
+  async (key) => {
+    const { deleteTab } = await fixture();
+    const handle = host.querySelector<SVGElement>('[data-tab-handle="0-1"]')!;
+    const removePart = vi.fn();
+    window.addEventListener("keydown", removePart);
+    try {
+      await act(() => handle.focus());
+      const press = (repeat: boolean) =>
+        document.activeElement!.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key,
+            repeat,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      await act(() => press(false));
+      await act(() => press(true));
+      expect(deleteTab).toHaveBeenCalledExactlyOnceWith(0, 1);
+      expect(removePart).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("keydown", removePart);
+    }
+  },
+);
 it("previews tab movement and commits one contour override on drop", async () => {
   const { commit } = await fixture(),
     handle = host.querySelector('[data-tab-handle="0-0"]')!;
@@ -101,59 +134,6 @@ it("previews tab movement and commits one contour override on drop", async () =>
     8,
   );
 });
-it.each(["Delete", "Backspace"])(
-  "removes the selected automatic tab with %s and consumes repeats without deleting the part",
-  async (key) => {
-    const { commit, part } = await fixture(1),
-      handle = host.querySelector('[data-tab-handle="0-0"]')!;
-    const removePart = vi.fn();
-    window.addEventListener("keydown", removePart);
-    try {
-      await pointer(
-        handle,
-        "pointerdown",
-        Number(handle.getAttribute("cx")),
-        Number(handle.getAttribute("cy")),
-      );
-      await pointer(
-        handle,
-        "pointerup",
-        Number(handle.getAttribute("cx")),
-        Number(handle.getAttribute("cy")),
-      );
-      await act(() =>
-        handle.dispatchEvent(
-          new KeyboardEvent("keydown", {
-            key,
-            bubbles: true,
-            cancelable: true,
-          }),
-        ),
-      );
-      expect(commit).toHaveBeenCalledTimes(1);
-      expect(commit.mock.calls[0][0].id).toBe(part.id);
-      expect(commit.mock.calls[0][0].contours[0]).toMatchObject({
-        tabMode: "manual",
-        tabs: [],
-      });
-      const layer = host.querySelector('[data-layer="part-cut-handles"]')!;
-      await act(() =>
-        layer.dispatchEvent(
-          new KeyboardEvent("keydown", {
-            key,
-            bubbles: true,
-            cancelable: true,
-            repeat: true,
-          }),
-        ),
-      );
-      expect(commit).toHaveBeenCalledTimes(1);
-      expect(removePart).not.toHaveBeenCalled();
-    } finally {
-      window.removeEventListener("keydown", removePart);
-    }
-  },
-);
 it("separates adjacent tab and entry targets and hides unused centerline lead lengths", async () => {
   await fixture();
   const entry = host.querySelector('[data-entry-handle="0"]')!,
@@ -186,6 +166,10 @@ it("separates adjacent tab and entry targets and hides unused centerline lead le
           part={part}
           project={project}
           preview={planForPosting(project)}
+          tabsByContour={[editableTabs(part, 0, planForPosting(project))]}
+          selectedTab={null}
+          selectedContour={0}
+          onDeleteTab={vi.fn()}
           pixelsPerMm={1}
           onSelect={vi.fn()}
           onChange={vi.fn()}
