@@ -15,7 +15,7 @@ interface Window {
   mcpSetup?:{load():Promise<import("./ui/mcp-guide").McpConnection>;copy(text:string):Promise<void>};
   importAssets?:{resolve:(file:File,reference:string)=>Promise<string|null>};
   jobFiles?: {
-    open(documentId?: string): Promise<{ job: unknown; path: string } | null>;
+    open(documentId?: string): Promise<{ job: import("./core/job").Job; path: string } | null>;
     post(
       job: unknown,
       sheetId?: string,

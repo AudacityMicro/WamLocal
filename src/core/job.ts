@@ -79,55 +79,64 @@ export const sheetSchema = z.object({
   workOriginReference: z.enum(['sheet','parts']).optional(),
   placements: z.array(placementSchema).max(2000),
 });
-export const jobSchema = z
-  .object({
-    version: z.literal(2),
-    name: z.string().min(1),
-    nameMode: z.enum(["auto", "manual"]).optional(),
-    nameDate: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/)
-      .optional(),
-    nameUnits: z.enum(["mm", "in"]).optional(),
-    machine: z.enum(["desktop", "pro"]),
-    machineSettings: machineSettingsSchema.optional(),
-    nesting: projectSchema.shape.nesting,
-    sharedSetup: z.boolean().optional(),
-    tabRules: tabRulesSchema.optional(),
-    cutOrder: projectSchema.shape.cutOrder,
-    materials: z.array(jobMaterialSchema).min(1).max(5000),
-    parts: z.array(partDefinitionSchema).max(2000),
-    sheets: z.array(sheetSchema).min(1).max(500),
-  })
-  .transform((job) => {
+const jobFields = z.object({
+  version: z.literal(2),
+  name: z.string().min(1),
+  nameMode: z.enum(["auto", "manual"]).optional(),
+  nameDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+  nameUnits: z.enum(["mm", "in"]).optional(),
+  machine: z.enum(["desktop", "pro"]),
+  machineSettings: machineSettingsSchema.optional(),
+  nesting: projectSchema.shape.nesting,
+  sharedSetup: z.boolean().optional(),
+  tabRules: tabRulesSchema.optional(),
+  cutOrder: projectSchema.shape.cutOrder,
+  materials: z.array(jobMaterialSchema).min(1).max(5000),
+  parts: z.array(partDefinitionSchema).max(2000),
+  sheets: z.array(sheetSchema).min(1).max(500),
+});
+
+function normalizePart(part: PartDefinition): PartDefinition {
+  const unique = deduplicateContours(part.contours);
+  return unique.length === part.contours.length
+    ? part
+    : { ...part, contours: classifyImportedContours(unique) };
+}
+
+function normalizeJob(job: z.infer<typeof jobFields>) {
+  const material = job.materials.find((m) => m.id === job.sheets[0].materialId);
+  if (job.nameMode === "auto" && material) {
+    const date = job.nameDate ?? jobDate();
     job = {
       ...job,
-      parts: job.parts.map((p) => {
-        const unique = deduplicateContours(p.contours);
-        return unique.length === p.contours.length
-          ? p
-          : { ...p, contours: classifyImportedContours(unique) };
-      }),
+      nameDate: date,
+      name: automaticJobName(material, date, job.nameUnits ?? "mm"),
     };
-    const material = job.materials.find(
-      (m) => m.id === job.sheets[0].materialId,
-    );
-    if (job.nameMode === "auto" && material) {
-      const date = job.nameDate ?? jobDate();
-      job = {
-        ...job,
-        nameDate: date,
-        name: automaticJobName(material, date, job.nameUnits ?? "mm"),
-      };
-    }
-    if (!job.sharedSetup) return job;
-    const first = job.sheets[0];
-    const base = job.materials.find((m) => m.id === first.materialId);
-    if (!base) return job;
-    return {
-      ...job,
-      parts: job.parts.map((p) => ({ ...p, materialId: base.id })),
-      sheets: job.sheets.map((s) => ({
+  }
+  if (!job.sharedSetup) return job;
+  const first = job.sheets[0];
+  const base = job.materials.find((m) => m.id === first.materialId);
+  if (!base) return job;
+  return {
+    ...job,
+    parts: job.parts.map((p) =>
+      p.materialId === base.id ? p : { ...p, materialId: base.id },
+    ),
+    sheets: job.sheets.map((s) => {
+      if (
+        s.materialId === base.id &&
+        s.stock.width === first.stock.width &&
+        s.stock.height === first.stock.height &&
+        s.stock.margin === first.stock.margin &&
+        s.stock.spacing === first.stock.spacing &&
+        s.workOrigin === first.workOrigin &&
+        s.workOriginReference === first.workOriginReference
+      )
+        return s;
+      return {
         ...s,
         materialId: base.id,
         stock: {
@@ -139,71 +148,117 @@ export const jobSchema = z
         },
         workOrigin: first.workOrigin,
         workOriginReference: first.workOriginReference,
-      })),
-    };
-  })
-  .superRefine((job, ctx) => {
-    for (const [name, list] of [
-      ["material", job.materials],
-      ["part", job.parts],
-      ["sheet", job.sheets],
-    ] as const)
-      if (new Set(list.map((x) => x.id)).size !== list.length)
-        ctx.addIssue({ code: "custom", message: `Duplicate ${name} IDs` });
-    const materials = new Set(job.materials.map((m) => m.id)),
-      parts = new Map(job.parts.map((p) => [p.id, p])),
-      counts = new Map<string, number>(),
-      ids = new Set<string>();
-    for (const p of job.parts)
-      if (!materials.has(p.materialId))
-        ctx.addIssue({
-          code: "custom",
-          message: `Unknown material for ${p.name}`,
-        });
-    for (const s of job.sheets) {
-      if (!materials.has(s.materialId))
-        ctx.addIssue({
-          code: "custom",
-          message: `Unknown material for ${s.name}`,
-        });
-      for (const placement of s.placements) {
-        if (ids.has(placement.id))
-          ctx.addIssue({
-            code: "custom",
-            message: "Placement IDs must be unique across the job",
-          });
-        ids.add(placement.id);
-        const p = parts.get(placement.partId);
-        if (!p)
-          ctx.addIssue({
-            code: "custom",
-            message: "Placement references an unknown part",
-          });
-        else if (
-          !materialsCompatible(
-            job.materials.find((m) => m.id === p.materialId),
-            job.materials.find((m) => m.id === s.materialId),
-          )
-        )
-          ctx.addIssue({
-            code: "custom",
-            message: `${p.name} material does not match ${s.name}`,
-          });
-        counts.set(placement.partId, (counts.get(placement.partId) ?? 0) + 1);
-      }
-    }
-    for (const p of job.parts)
-      if ((counts.get(p.id) ?? 0) > p.quantity)
-        ctx.addIssue({
-          code: "custom",
-          message: `Placed copies exceed requested quantity for ${p.name}`,
-        });
-    if (ids.size > 20000)
+      };
+    }),
+  };
+}
+
+function validateJob(job: z.infer<typeof jobFields>, ctx: z.RefinementCtx) {
+  for (const [name, list] of [
+    ["material", job.materials],
+    ["part", job.parts],
+    ["sheet", job.sheets],
+  ] as const)
+    if (new Set(list.map((x) => x.id)).size !== list.length)
+      ctx.addIssue({ code: "custom", message: `Duplicate ${name} IDs` });
+  const materials = new Map(job.materials.map((m) => [m.id, m])),
+    compatible = new Map<string, Set<string>>(),
+    parts = new Map(job.parts.map((p) => [p.id, p])),
+    counts = new Map<string, number>(),
+    ids = new Set<string>();
+  for (const p of job.parts)
+    if (!materials.has(p.materialId))
       ctx.addIssue({
         code: "custom",
-        message: "Job exceeds 20,000 placements",
+        message: `Unknown material for ${p.name}`,
       });
+  for (const s of job.sheets) {
+    if (!materials.has(s.materialId))
+      ctx.addIssue({
+        code: "custom",
+        message: `Unknown material for ${s.name}`,
+      });
+    for (const placement of s.placements) {
+      if (ids.has(placement.id))
+        ctx.addIssue({
+          code: "custom",
+          message: "Placement IDs must be unique across the job",
+        });
+      ids.add(placement.id);
+      const p = parts.get(placement.partId);
+      if (!p)
+        ctx.addIssue({
+          code: "custom",
+          message: "Placement references an unknown part",
+        });
+      else if (p.materialId !== s.materialId || !materials.has(s.materialId)) {
+        let checked = compatible.get(s.materialId);
+        if (!checked) compatible.set(s.materialId, (checked = new Set()));
+        if (!checked.has(p.materialId)) {
+          if (
+            materialsCompatible(
+              materials.get(p.materialId),
+              materials.get(s.materialId),
+            )
+          )
+            checked.add(p.materialId);
+          else
+            ctx.addIssue({
+              code: "custom",
+              message: `${p.name} material does not match ${s.name}`,
+            });
+        }
+      }
+      counts.set(placement.partId, (counts.get(placement.partId) ?? 0) + 1);
+    }
+  }
+  for (const p of job.parts)
+    if ((counts.get(p.id) ?? 0) > p.quantity)
+      ctx.addIssue({
+        code: "custom",
+        message: `Placed copies exceed requested quantity for ${p.name}`,
+      });
+  if (ids.size > 20000)
+    ctx.addIssue({
+      code: "custom",
+      message: "Job exceeds 20,000 placements",
+    });
+}
+
+export const jobSchema = jobFields
+  .transform((job) =>
+    normalizeJob({ ...job, parts: job.parts.map(normalizePart) }),
+  )
+  .superRefine(validateJob);
+
+const unchangedGeometryPart = partDefinitionSchema.extend({
+  contours: z.custom<PartDefinition["contours"]>(),
+  stepSource: z.custom<NonNullable<PartDefinition["stepSource"]>>().optional(),
+});
+const editedJobSchema = jobFields
+  .extend({ parts: z.array(z.custom<PartDefinition>()).max(2000) })
+  .transform(normalizeJob)
+  .superRefine(validateJob);
+
+/** Validate immutable edits without copying or rechecking unchanged CAD geometry.
+ * Use jobSchema for files and other external input. */
+export function parseJobEdit(previous: Job, next: Job): Job {
+  const byId = new Map(previous.parts.map((part) => [part.id, part]));
+  return editedJobSchema.parse({
+    ...next,
+    parts: next.parts.map((part) => {
+      const old = byId.get(part.id);
+      if (part === old) return part;
+      if (
+        old &&
+        part.contours === old.contours &&
+        part.stepSource === old.stepSource
+      )
+        return unchangedGeometryPart.parse(part);
+      return normalizePart(partDefinitionSchema.parse(part));
+    }),
   });
+}
 export const materialLibrarySchema = z.object({
   version: z.literal(1),
   settingDefaults: savedDefaultsSchema.optional(),
@@ -359,7 +414,10 @@ export function sheetCutPicks(job: Job, sheet: Sheet): NonNullable<Sheet["cutPic
 export function sheetProject(job: Job, sheetId: string): Project {
   const sheet = job.sheets.find((s) => s.id === sheetId);
   if (!sheet) throw Error("Unknown sheet");
-  const material = job.materials.find((m) => m.id === sheet.materialId)!;
+  const materials = new Map(job.materials.map((m) => [m.id, m]));
+  const definitions = new Map(job.parts.map((p) => [p.id, p]));
+  const normalized = new Map<string, Project["parts"][number]["contours"]>();
+  const material = materials.get(sheet.materialId)!;
   return projectSchema.parse({
     version: 1,
     name: job.name,
@@ -368,13 +426,19 @@ export function sheetProject(job: Job, sheetId: string): Project {
     nesting: job.nesting,
     tabRules: job.tabRules,
     cutOrder: job.cutOrder,
-    cutPicks: job.cutOrder === "pick-order" ? sheetCutPicks(job, sheet) : undefined,
+    cutPicks:
+      job.cutOrder === "pick-order" ? sheetCutPicks(job, sheet) : undefined,
     stock: sheet.stock,
     bedOffset: sheet.wcs,
     material: machineProcess(job, material),
     parts: sheet.placements.flatMap((i) => {
-      const p = job.parts.find((p) => p.id === i.partId)!;
+      const p = definitions.get(i.partId)!;
       if (!p.contours.length) return [];
+      let contours = normalized.get(p.id);
+      if (!contours) {
+        contours = definitionContours(p);
+        normalized.set(p.id, contours);
+      }
       return [
         {
           ...p,
@@ -383,9 +447,9 @@ export function sheetProject(job: Job, sheetId: string): Project {
           definitionId: p.id,
           process: machineProcess(
             job,
-            p.process ?? job.materials.find((m) => m.id === p.materialId)!,
+            p.process ?? materials.get(p.materialId)!,
           ),
-          contours: definitionContours(p),
+          contours,
           x: i.x,
           y: i.y,
           rotation: i.rotation,
@@ -429,6 +493,14 @@ export function placedCount(job: Job, partId: string) {
     (sum, s) => sum + s.placements.filter((p) => p.partId === partId).length,
     0,
   );
+}
+
+export function placementCounts(sheets: Job["sheets"]) {
+  const counts = new Map<string, number>();
+  for (const sheet of sheets)
+    for (const part of sheet.placements)
+      counts.set(part.partId, (counts.get(part.partId) ?? 0) + 1);
+  return counts;
 }
 
 function machineProcess(job: Job, material: Project["material"]) {

@@ -120,17 +120,25 @@ export function setPartQuantity(
   partId: string,
   quantity: number,
 ): Job {
+  return jobSchema.parse(updatePartQuantity(job, partId, quantity));
+}
+
+export function updatePartQuantity(
+  job: Job,
+  partId: string,
+  quantity: number,
+): Job {
   let kept = 0;
-  return jobSchema.parse({
+  return {
     ...job,
     parts: job.parts.map((p) => (p.id === partId ? { ...p, quantity } : p)),
-    sheets: job.sheets.map((s) => ({
-      ...s,
-      placements: s.placements.filter(
+    sheets: job.sheets.map((s) => {
+      const placements = s.placements.filter(
         (p) => p.partId !== partId || ++kept <= quantity,
-      ),
-    })),
-  });
+      );
+      return placements.length === s.placements.length ? s : { ...s, placements };
+    }),
+  };
 }
 export function setPartMaterial(
   job: Job,

@@ -117,6 +117,7 @@ import {
   newJob,
   viewProject,
   jobSchema,
+  parseJobEdit,
   materialLibrarySchema,
   placedCount,
   type Job,
@@ -296,17 +297,18 @@ export default function App() {
       return initialMaterialLibrary();
     }
   });
-  const u = unitFormat(library.displayUnits ?? "mm");
+  const u = useMemo(() => unitFormat(library.displayUnits ?? "mm"), [library.displayUnits]);
   const libraryRef = useRef(library);
   libraryRef.current = library;
   useEffect(() => {
     if (job.nameMode === "auto" && job.nameUnits !== u.unit)
-      setJob((previous) => jobSchema.parse({ ...previous, nameUnits: u.unit }));
+      setJob((previous) => parseJobEdit(previous, { ...previous, nameUnits: u.unit }));
   }, [job.nameMode, job.nameUnits, u.unit]);
   const showFileLabels = library.showFileLabels ?? true;
-  const workOrigin = activeSheet
-    ? workOriginPoint(activeSheet, project.parts)
-    : { x: 0, y: 0 };
+  const workOrigin = useMemo(
+    () => activeSheet ? workOriginPoint(activeSheet, project.parts) : { x: 0, y: 0 },
+    [activeSheet, project.parts],
+  );
   useEffect(() => {
     window.jobFiles?.updateViewPreferences({ units: u.unit, showFileLabels });
   }, [u.unit, showFileLabels]);
@@ -415,9 +417,7 @@ export default function App() {
   const [activeDocumentId, setActiveDocumentId] = useState(
     () => documents[0].id,
   );
-  const currentDocument = useRef<JobDocument>(
-    newJobDocument(activeDocumentId, job),
-  );
+  const currentDocument = useRef<JobDocument>(null!);
   currentDocument.current = {
     id: activeDocumentId,
     job,
@@ -438,9 +438,11 @@ export default function App() {
   };
   const liveDocuments = () =>
     documents.map((d) => (d.id === activeDocumentId ? captureDocument() : d));
-  const allDocumentsDirty =
-    dirty ||
-    documents.some((d) => d.id !== activeDocumentId && documentDirty(d));
+  const dirtyTabs = useMemo(
+    () => new Set(documents.filter((d) => d.id !== activeDocumentId && documentDirty(d)).map((d) => d.id)),
+    [documents, activeDocumentId],
+  );
+  const allDocumentsDirty = dirty || dirtyTabs.size > 0;
   const [controlsId, setControlsId] = useState<string | null>(null);
   const [pixelsPerMm, setPixelsPerMm] = useState(1);
   const lastPaste = useRef({ text: "", sequence: 0 });
@@ -496,6 +498,8 @@ export default function App() {
   );
   const showCutPreview =
     mode === "paths" || (mode === "part" && partPanel !== "geometry");
+  const needsPreview = showCutPreview ||
+    (detailsOpen && mode !== "job" && mode !== "library" && mode !== "mcp" && mode !== "machine");
   useEffect(() => {
     if (mode === "part" && !definition) {
       setMode("job");
@@ -508,6 +512,8 @@ export default function App() {
     }
   }, [mode, definition?.id]);
   const preview = useMemo(() => {
+    const empty = { moves: [], cutLength: 0, abrasiveGrams: 0, minutes: 0, issues: [], pierces: [] };
+    if (!needsPreview) return empty;
     try {
       const result = plan(project);
       if (
@@ -520,16 +526,9 @@ export default function App() {
         result.issues.push("Sheet position extends outside the WAZER bed.");
       return result;
     } catch (e) {
-      return {
-        moves: [],
-        cutLength: 0,
-        abrasiveGrams: 0,
-        minutes: 0,
-        issues: [String(e)],
-        pierces: [],
-      };
+      return { ...empty, issues: [String(e)] };
     }
-  }, [project, origin.x, origin.y]);
+  }, [needsPreview, project, origin.x, origin.y, cuttingArea.width, cuttingArea.height]);
   const material = (
     key: keyof Project["material"],
     value: number | string | boolean,
@@ -646,7 +645,7 @@ export default function App() {
   }
   function editJob(next: Job) {
     try {
-      const valid = jobSchema.parse(next);
+      const valid = parseJobEdit(job, next);
       setHistory((h) => [...h.slice(-79), job]);
       setFuture([]);
       setJob(valid);
@@ -800,17 +799,25 @@ export default function App() {
       setFuture((f) => f.slice(1));
     }
   }
-  function activateJob(loaded: Job, path: string | null) {
+  function resetJobInteraction() {
     startupDefaultsApplied.current = true;
     setEngineReport(null);
     nestingWorker.current?.terminate();
     nestingWorker.current = null;
     setNestingBusy(false);
     setPlaying(false);
+    setSelected(null);
+    setControlsId(null);
+    setDraft([]);
+    setTool("select");
+    lastPaste.current = { text: "", sequence: 0 };
+  }
+  function activateJob(loaded: Job, path: string | null, snapshot: string) {
+    resetJobInteraction();
     const oldMaterial = loaded.materials.find(
       (m) => m.id === loaded.sheets[0].materialId,
     )!;
-    const shared = jobSchema.parse({
+    const shared = parseJobEdit(loaded, {
       ...loaded,
       machineSettings: withDefaultMachineCosts(
         loaded.machine,
@@ -823,7 +830,7 @@ export default function App() {
       },
     });
     setJob(shared);
-    setSavedSnapshot(JSON.stringify(path === null ? shared : loaded));
+    setSavedSnapshot(path === null ? JSON.stringify(shared) : snapshot);
     if (
       !loaded.sharedSetup &&
       (loaded.parts.some((p) => p.materialId !== loaded.sheets[0].materialId) ||
@@ -841,18 +848,13 @@ export default function App() {
     setFuture([]);
     setView({ kind: "sheet", id: loaded.sheets[0].id });
     setMode("job");
-    setSelected(null);
-    setControlsId(null);
-    setDraft([]);
-    setTool("select");
     setZoom(1);
     setPan({ x: 0, y: 0 });
-    lastPaste.current = { text: "", sequence: 0 };
   }
   function restoreDocument(doc: JobDocument) {
-    activateJob(doc.job, doc.filePath);
-    // Switching tabs restores an existing document; it is not a fresh import.
+    resetJobInteraction();
     setJob(doc.job);
+    setFilePath(doc.filePath);
     setSavedSnapshot(doc.savedSnapshot);
     setHistory(doc.history);
     setFuture(doc.future);
@@ -901,7 +903,7 @@ export default function App() {
     const doc = newJobDocument(documentId, loaded, path);
     setDocuments([...liveDocuments(), doc]);
     setActiveDocumentId(documentId);
-    activateJob(loaded, path);
+    activateJob(loaded, path, doc.savedSnapshot);
     setSheetSelection({ sheetId: "", ids: [] });
     setContourIndex(-1);
     setPostReport(null);
@@ -1124,7 +1126,7 @@ export default function App() {
           const documentId = id();
           const result = await window.jobFiles.open(documentId);
           if (result)
-            openDocument(readJob(result.job), result.path, documentId);
+            openDocument(result.job, result.path, documentId);
         } else openInput.current?.click();
       } else if (command === "close") {
         for (const doc of liveDocuments())
@@ -1787,18 +1789,14 @@ export default function App() {
     if (parts.length) {
       if (mode === "job" || files.length > 1) {
         const materialId = activeSheet?.materialId ?? base.materials[0].id;
+        const currentMaterial = base.materials.find((m) => m.id === materialId)!;
+        const defaults = matchingDefaultMaterial(library, currentMaterial) ?? currentMaterial;
         editJob({
           ...base,
           parts: [
             ...base.parts,
             ...parts.map((p) => ({
-              ...newPartDefaults(
-                p,
-                matchingDefaultMaterial(
-                  library,
-                  base.materials.find((m) => m.id === materialId)!,
-                ) ?? base.materials.find((m) => m.id === materialId)!,
-              ),
+              ...newPartDefaults(p, defaults),
               materialId,
               quantity: 1,
             })),
@@ -1951,7 +1949,7 @@ export default function App() {
                   onClick={() => switchDocument(doc.id)}
                 >
                   {doc.job.name}
-                  {documentDirty(doc) ? " *" : ""}
+                  {(doc.id === activeDocumentId ? dirty : dirtyTabs.has(doc.id)) ? " *" : ""}
                 </button>
                 <button
                   className="close-job-tab"
@@ -2710,10 +2708,11 @@ export default function App() {
                   setSelected(null);
                   setControlsId(null);
                 }}
-                renderSheetPreview={(sheet) => (
+                renderSheetPreview={(sheet, counts) => (
                   <SheetPreview
                     job={job}
                     sheet={sheet}
+                    counts={counts}
                     selectedId={selected}
                     selectedIds={
                       activeView.kind === "sheet" && activeView.id === sheet.id

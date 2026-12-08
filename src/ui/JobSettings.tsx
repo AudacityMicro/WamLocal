@@ -9,7 +9,7 @@ import {
 import { SettingsScope } from "./SettingDefaults";
 import type { Job, JobMaterial, MaterialLibrary } from "../core/job";
 import type { ContourRules } from "../core/model";
-import { BED, jobSchema } from "../core/job";
+import { BED, parseJobEdit } from "../core/job";
 import { MAX_BED_DIMENSION_MM } from "../core/machine-settings";
 import { setJobMaterial } from "../core/job-ops";
 import {
@@ -47,7 +47,7 @@ export function JobSettings({
   );
   const updateTabs = (change: Partial<typeof tabs>) =>
     onChange(
-      jobSchema.parse({
+      parseJobEdit(job, {
         ...job,
         sharedSetup: true,
         tabRules: { ...tabs, ...change },
@@ -57,7 +57,7 @@ export function JobSettings({
     updateTabs({ [role]: { ...tabs[role], ...change } });
   const updateStock = (change: Partial<typeof sheet.stock>) =>
     onChange(
-      jobSchema.parse({
+      parseJobEdit(job, {
         ...job,
         sharedSetup: true,
         sheets: job.sheets.map((s) => ({ ...s, stock: { ...s.stock, ...change } })),
@@ -96,7 +96,7 @@ export function JobSettings({
                 ),
               )
             : onChange(
-                jobSchema.parse({
+                parseJobEdit(job, {
                   ...job,
                   sheets: job.sheets.map((s) => ({
                     ...s,
@@ -187,11 +187,11 @@ export function JobSettings({
               value={sheet.workOriginReference ?? "sheet"}
               onChange={(e) =>
                 onChange(
-                  jobSchema.parse({
+                  parseJobEdit(job, {
                     ...job,
                     sheets: job.sheets.map((s) => ({
                       ...s,
-                      workOriginReference: e.target.value,
+                      workOriginReference: e.target.value as "sheet" | "parts",
                     })),
                   }),
                 )
@@ -218,7 +218,7 @@ export function JobSettings({
               value={sheet.workOrigin}
               onChange={(workOrigin) =>
                 onChange(
-                  jobSchema.parse({
+                  parseJobEdit(job, {
                     ...job,
                     sharedSetup: true,
                     sheets: job.sheets.map((s) => ({ ...s, workOrigin })),

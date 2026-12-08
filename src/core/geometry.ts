@@ -133,16 +133,30 @@ export function plan(project: Project): Plan {
   const moves: Move[] = [],
     issues: string[] = [];
   const pierceMarkers: Plan["pierces"] = [];
-  const design = project.parts.map((p) => ({
-    p,
-    contours: transformed(p).flatMap((c) =>
-      offset(c, c.closed ? (p.stockToLeave ?? 0) * (c.hole ? -1 : 1) : 0),
-    ),
-  }));
+  const source = new Map(project.parts.map((p) => [p.id, transformed(p)]));
+  const design = project.parts.map((p) => {
+    const contours = source
+      .get(p.id)!
+      .flatMap((c) =>
+        offset(c, c.closed ? (p.stockToLeave ?? 0) * (c.hole ? -1 : 1) : 0),
+      );
+    return {
+      p,
+      contours,
+      closedPaths: contours.filter((c) => c.closed).map((c) => c.points),
+      bounds: bounds(contours.flatMap((c) => c.points)),
+    };
+  });
+  const nearby = (b: ReturnType<typeof bounds>, point: Point, margin = 0) =>
+    point.x >= b.x - margin &&
+    point.x <= b.x + b.width + margin &&
+    point.y >= b.y - margin &&
+    point.y <= b.y + b.height + margin;
   const partAreas = new Map(
     project.parts.map((p) => [
       p.id,
-      transformed(p)
+      source
+        .get(p.id)!
         .filter((c) => c.closed)
         .reduce(
           (sum, c) => sum + Math.abs(area(c.points)) * (c.hole ? -1 : 1),
@@ -152,7 +166,7 @@ export function plan(project: Project): Plan {
   );
   const paths = project.parts
     .flatMap((p) =>
-      transformed(p).flatMap((raw, contourIndex) => {
+      source.get(p.id)!.flatMap((raw, contourIndex) => {
         const process = contourProcess(project, p, raw);
         const partArea = partAreas.get(p.id)!;
         const automaticTabsAllowed =
@@ -160,7 +174,8 @@ export function plan(project: Project): Plan {
             Math.abs(area(raw.points)) + 1e-8 >=
               (project.tabRules?.minHoleArea ??
                 minimumHoleTabArea(project.material))) &&
-          (process.maxPartArea === null || partArea <= process.maxPartArea + 1e-8);
+          (process.maxPartArea === null ||
+            partArea <= process.maxPartArea + 1e-8);
         const c = {
           ...raw,
           points: raw.points.filter(
@@ -256,11 +271,9 @@ export function plan(project: Project): Plan {
         c,
         Infinity,
         (point) =>
-          !design.some((d) =>
-            pointInPaths(
-              d.contours.filter((c) => c.closed).map((c) => c.points),
-              point,
-            ),
+          !design.some(
+            (d) =>
+              nearby(d.bounds, point) && pointInPaths(d.closedPaths, point),
           ),
       );
       if (!center) {
@@ -270,12 +283,14 @@ export function plan(project: Project): Plan {
         continue;
       }
       const radius = effectivePierceDiameter(process) / 2;
-      const warning = design.some((d) =>
-        d.contours.some(
-          (other) =>
-            closestOnPath(other.points, other.closed, center).distance <
-            radius - 2 / S,
-        ),
+      const warning = design.some(
+        (d) =>
+          nearby(d.bounds, center, radius) &&
+          d.contours.some(
+            (other) =>
+              closestOnPath(other.points, other.closed, center).distance <
+              radius - 2 / S,
+          ),
       );
       if (warning)
         issues.push(
@@ -326,12 +341,17 @@ export function plan(project: Project): Plan {
           }));
     if (n * tw >= total) issues.push(`${p.name}: tabs consume the contour.`);
     const lead = cutMode === "centerline" ? 0 : process.lead;
-    const centerAllowed = !transformed(p).some(
-      (other, i) =>
-        i !== contourIndex &&
-        other.closed &&
-        pointInPaths([c.points], other.points[0]),
-    );
+    const centerAllowed =
+      c.hole &&
+      lead > 0 &&
+      !source
+        .get(p.id)!
+        .some(
+          (other, i) =>
+            i !== contourIndex &&
+            other.closed &&
+            pointInPaths([c.points], other.points[0]),
+        );
     const center = centerAllowed ? smallHolePierce(c, lead) : undefined;
     const start = center ?? leadInStart(c, lead, centerAllowed);
     if (!center && distance(start, pts[0]) < lead - 1e-4)
@@ -344,15 +364,13 @@ export function plan(project: Project): Plan {
     if (radius > 0) {
       pierceWarning = design.some(
         (d) =>
-          pointInPaths(
-            d.contours.filter((c) => c.closed).map((c) => c.points),
-            start,
-          ) ||
-          d.contours.some(
-            (c) =>
-              closestOnPath(c.points, c.closed, start).distance <
-              radius - 2 / S,
-          ),
+          nearby(d.bounds, start, radius) &&
+          (pointInPaths(d.closedPaths, start) ||
+            d.contours.some(
+              (c) =>
+                closestOnPath(c.points, c.closed, start).distance <
+                radius - 2 / S,
+            )),
       );
       if (pierceWarning)
         issues.push(
@@ -438,9 +456,9 @@ export function plan(project: Project): Plan {
     }
   const boxes = design
     .filter((d) => d.contours.length)
-    .map(({ p, contours }) => {
+    .map(({ p, contours, bounds: b }) => {
       const finished = { ...p, contours, x: 0, y: 0, rotation: 0, scale: 1 };
-      return { p: finished, b: partBounds(finished) };
+      return { p: finished, b };
     });
   for (let i = 0; i < boxes.length; i++)
     for (let j = i + 1; j < boxes.length; j++) {
@@ -473,9 +491,10 @@ export function plan(project: Project): Plan {
     )
   )
     issues.push("Toolpath exceeds the machine maximum cutting area.");
-  for (const m of moves.filter((m) => m.kind === "cut")) {
-    const process =
-      project.parts.find((p) => p.id === m.partId)?.process ?? project.material;
+  const partProcesses = new Map(project.parts.map((p) => [p.id, p.process]));
+  for (const m of moves) {
+    if (m.kind !== "cut") continue;
+    const process = partProcesses.get(m.partId) ?? project.material;
     abrasiveGrams +=
       (distance(m.from, m.to) / (m.feed ?? process.feed)) *
       (project.machineSettings?.abrasive ?? process.abrasive ?? 0);

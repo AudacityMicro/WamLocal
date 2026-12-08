@@ -74,6 +74,7 @@ async function fixture(
       <SheetPreview
         job={job}
         sheet={job.sheets[0]}
+        counts={new Map()}
         selectedId={ids.at(-1) ?? null}
         selectedIds={ids}
         controlsId={null}
@@ -195,12 +196,12 @@ describe("sheet selection gestures", () => {
     const path = part.querySelector("path")!;
     await pointer(part, "pointerdown", 15, 15);
     await pointer(svg, "pointermove", 15, 45);
-    const legal = path.getAttribute("d");
-    expect(legal).toContain("M10,40");
+    const legal = path.getAttribute("transform");
+    expect(legal).toContain("translate(10 40)");
     await pointer(svg, "pointermove", 45, 15);
-    expect(path.getAttribute("d")).toBe(legal);
+    expect(path.getAttribute("transform")).toBe(legal);
     await pointer(svg, "pointermove", -15, 45);
-    expect(path.getAttribute("d")).toBe(legal);
+    expect(path.getAttribute("transform")).toBe(legal);
     await pointer(svg, "pointerup", -15, 45);
     expect(transform.mock.calls[0][1]).toEqual([
       { id: "p0", change: { x: 10, y: 40 } },
@@ -211,7 +212,7 @@ describe("sheet selection gestures", () => {
     const part = host.querySelector('[data-placement-id="p0"]')!;
     await pointer(part, "pointerdown", 15, 15);
     await pointer(svg, "pointermove", 45, 15);
-    expect(part.querySelector("path")?.getAttribute("d")).toContain("M40,10");
+    expect(part.querySelector("path")?.getAttribute("transform")).toContain("translate(40 10)");
     await pointer(svg, "pointerup", 45, 15);
     expect(transform.mock.calls[0][1]).toEqual([
       { id: "p0", change: { x: 40, y: 10 } },

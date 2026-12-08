@@ -25,11 +25,10 @@ import {
   cutGeometryKey,
   BED,
   materialsCompatible,
-  placedCount,
   type Job,
   type Sheet,
 } from "../core/job";
-import { transformed, partBounds } from "../core/geometry";
+import { transformed, partBounds, type Move } from "../core/geometry";
 import { planForPosting as plan } from "../core/postprocessor";
 import type { CutPicks, Part, Point } from "../core/model";
 import {
@@ -41,9 +40,25 @@ import { workOriginPoint } from "../core/work-origin";
 import { LengthInput, useDisplayUnits } from "./display-units";
 import { PartControls } from "./PartControls";
 import { snapPartAlignment } from "../core/alignment-snap";
+
+const localPartPaths = new WeakMap<Part["contours"], string>();
+function partPath(contours: Part["contours"]) {
+  const cached = localPartPaths.get(contours);
+  if (cached !== undefined) return cached;
+  const path = contours
+    .map(
+      (c) =>
+        `M${c.points.map(({ x, y }) => `${x},${y}`).join(" L")}${c.closed ? " Z" : ""}`,
+    )
+    .join(" ");
+  localPartPaths.set(contours, path);
+  return path;
+}
+
 export function SheetPreview({
   job,
   sheet,
+  counts,
   selectedId,
   selectedIds,
   onSelectMany,
@@ -72,6 +87,7 @@ export function SheetPreview({
   onCutPicks: (picks: CutPicks) => void;
   job: Job;
   sheet: Sheet;
+  counts: ReadonlyMap<string, number>;
   selectedId: string | null;
   selectedIds: string[];
   onSelectMany: (sheetId: string, ids: string[]) => void;
@@ -103,13 +119,27 @@ export function SheetPreview({
   const [pickingOrder, setPickingOrder] = useState(false);
   const [addPartId, setAddPartId] = useState("");
   const [alignmentGuides, setAlignmentGuides] = useState<Partial<Point>>({});
-  const availableParts = job.parts.filter(
-    (p) =>
-      p.contours.length &&
-      materialsCompatible(
-        job.materials.find((m) => m.id === p.materialId),
-        job.materials.find((m) => m.id === sheet.materialId),
-      ),
+  const availableParts = useMemo(() => {
+    const materials = new Map(job.materials.map((m) => [m.id, m]));
+    const stock = materials.get(sheet.materialId);
+    const compatible = new Set(
+      job.materials
+        .filter((m) => materialsCompatible(m, stock))
+        .map((m) => m.id),
+    );
+    return job.parts.filter(
+      (p) => p.contours.length && compatible.has(p.materialId),
+    );
+  }, [job.parts, job.materials, sheet.materialId]);
+  const partOptions = useMemo(
+    () =>
+      availableParts.map((p) => (
+        <option key={p.id} value={p.id}>
+          {p.name} · {Math.max(0, p.quantity - (counts.get(p.id) ?? 0))}{" "}
+          unplaced
+        </option>
+      )),
+    [availableParts, counts],
   );
   const chosenPartId = availableParts.some((p) => p.id === addPartId)
     ? addPartId
@@ -145,6 +175,19 @@ export function SheetPreview({
     () => (showPaths || showOrder || picking ? plan(project) : null),
     [project, showPaths, showOrder, picking],
   );
+  const pathRuns = useMemo(() => {
+    const runs: { kind: Move["kind"]; segments: string[] }[] = [];
+    if (!showPaths || !paths) return [];
+    for (const { from, to, kind } of paths.moves) {
+      let run = runs.at(-1);
+      if (run?.kind !== kind) {
+        run = { kind, segments: [] };
+        runs.push(run);
+      }
+      run.segments.push(`M${from.x},${from.y}L${to.x},${to.y}`);
+    }
+    return runs.map(({ kind, segments }) => ({ kind, d: segments.join(" ") }));
+  }, [showPaths, paths]);
   const pickable = useMemo(
     () =>
       new Set(
@@ -176,13 +219,23 @@ export function SheetPreview({
       ]);
   };
   const parts = draft?.parts ?? project.parts;
+  const labels = useMemo(
+    () =>
+      showLabels ? new Map(parts.map((p) => [p.id, partBounds(p)])) : null,
+    [parts, showLabels],
+  );
   const selected = parts.find((p) => p.id === selectedId),
     origin = sheet.wcs,
-    workOrigin = workOriginPoint(sheet, project.parts),
+    workOrigin = useMemo(() => workOriginPoint(sheet, project.parts), [sheet, project.parts]),
     machine = job.machineSettings ?? BED;
   const base =
     fit === "bed"
-      ? { x: -12, y: -12, width: machine.width + 24, height: machine.height + 24 }
+      ? {
+          x: -12,
+          y: -12,
+          width: machine.width + 24,
+          height: machine.height + 24,
+        }
       : {
           x: origin.x - 12,
           y: origin.y - 12,
@@ -305,12 +358,7 @@ export function SheetPreview({
             {!availableParts.length && (
               <option value="">No compatible parts</option>
             )}
-            {availableParts.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} · {Math.max(0, p.quantity - placedCount(job, p.id))}{" "}
-                unplaced
-              </option>
-            ))}
+            {partOptions}
           </select>
         </label>
         <button
@@ -762,23 +810,19 @@ export function SheetPreview({
                 }}
               >
                 <path
-                  d={transformed(p)
-                    .map(
-                      (c) =>
-                        `M${c.points.map((v) => `${v.x},${v.y}`).join(" L")}${c.closed ? " Z" : ""}`,
-                    )
-                    .join(" ")}
+                  d={partPath(p.contours)}
+                  transform={`translate(${p.x} ${p.y}) rotate(${p.rotation}) scale(${p.scale})`}
                   fill={selectedSet.has(p.id) ? "#e7a66c25" : "#a0bfba14"}
                   fillRule="evenodd"
                   stroke={selectedSet.has(p.id) ? "#f5b174" : "#aec7c8"}
                   strokeWidth={selectedSet.has(p.id) ? 1.5 : 1}
                   vectorEffect="non-scaling-stroke"
                 />
-                {showLabels && (
+                {labels && (
                   <text
                     className="part-label"
-                    x={partBounds(p).x}
-                    y={partBounds(p).y - 2}
+                    x={labels.get(p.id)!.x}
+                    y={labels.get(p.id)!.y - 2}
                     pointerEvents="none"
                   >
                     {p.name}
@@ -827,22 +871,20 @@ export function SheetPreview({
             )}
             {showPaths && !draft && paths && (
               <g data-layer="toolpaths" pointerEvents="none">
-                {paths.moves.map((m, i) => (
-                  <line
+                {pathRuns.map(({ kind, d }, i) => (
+                  <path
                     key={i}
-                    x1={m.from.x}
-                    y1={m.from.y}
-                    x2={m.to.x}
-                    y2={m.to.y}
+                    d={d}
+                    fill="none"
                     stroke={
-                      m.kind === "rapid"
+                      kind === "rapid"
                         ? "#83a7b1"
-                        : m.kind === "tab"
+                        : kind === "tab"
                           ? "#eac76e"
                           : "#89d6ac"
                     }
-                    strokeWidth={m.kind === "rapid" ? 0.5 : 1.5}
-                    strokeDasharray={m.kind === "rapid" ? "3 2" : undefined}
+                    strokeWidth={kind === "rapid" ? 0.5 : 1.5}
+                    strokeDasharray={kind === "rapid" ? "3 2" : undefined}
                     vectorEffect="non-scaling-stroke"
                   />
                 ))}

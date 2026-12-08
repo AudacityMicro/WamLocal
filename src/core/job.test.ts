@@ -6,6 +6,7 @@ import {
   sheetProject,
   viewProject,
   jobSchema,
+  parseJobEdit,
   placedCount,
 } from "./job";
 import {
@@ -26,6 +27,41 @@ import {
 } from "./nesting";
 
 describe("job hierarchy and migration", () => {
+  it("reuses unchanged geometry in edits while validating changed geometry and placement quantities", () => {
+    const base = newJob();
+    const job = jobSchema.parse({
+      ...base,
+      parts: [
+        {
+          ...makePart("Plate", [rectangle()]),
+          materialId: base.materials[0].id,
+          quantity: 2,
+        },
+      ],
+    });
+    const placed = placeDefinition(job, job.parts[0].id, job.sheets[0].id);
+    const [part] = placed.parts;
+    const draft = { ...placed, parts: [{ ...part, quantity: 3 }] };
+    const edited = parseJobEdit(placed, draft);
+    expect(JSON.stringify(edited)).toBe(JSON.stringify(jobSchema.parse(draft)));
+    expect(edited.parts[0].contours).toBe(part.contours);
+    expect(() =>
+      parseJobEdit(placed, { ...placed, parts: [{ ...part, quantity: 0 }] }),
+    ).toThrow(/Placed copies exceed/i);
+    const invalid = {
+      ...part.contours[0],
+      points: [
+        { x: 0, y: Infinity },
+        { x: 2, y: 2 },
+      ],
+    };
+    expect(() =>
+      parseJobEdit(placed, {
+        ...placed,
+        parts: [{ ...part, contours: [invalid] }],
+      }),
+    ).toThrow();
+  });
   it("honors explicit part process overrides in part and sheet plans while retaining machine kerf and abrasive rates", () => {
     let job = newJob("desktop");
     job.machineSettings = { kerf: 0.8, abrasive: 160, width: 460, height: 305 };

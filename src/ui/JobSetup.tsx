@@ -3,15 +3,15 @@ import { PartThumbnail } from "./PartThumbnail";
 import { JobSettings } from "./JobSettings";
 import { Pencil, Trash2, Upload } from "lucide-react";
 import { JobPanel } from "./JobPanel";
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import {
-  placedCount,
+  placementCounts,
   type Job,
   type JobView,
   type JobMaterial,
   type MaterialLibrary,
 } from "../core/job";
-import { setPartQuantity } from "../core/job-ops";
+import { updatePartQuantity } from "../core/job-ops";
 import { cutOrderSchema, DEFAULT_CUT_PRIORITY } from "../core/model";
 import { SettingsScope } from "./SettingDefaults";
 
@@ -34,7 +34,10 @@ export function JobSetup({
 }: {
   onMaterialEdit?: (mode: "new" | "edit", material: JobMaterial) => void;
   activeSheetId?: string;
-  renderSheetPreview?: (sheet: Job["sheets"][number]) => ReactNode;
+  renderSheetPreview?: (
+    sheet: Job["sheets"][number],
+    counts: ReadonlyMap<string, number>,
+  ) => ReactNode;
   onClearSelection?: () => void;
   onSelectSheet?: (id: string) => void;
   nestingPanel?: ReactNode;
@@ -51,12 +54,14 @@ export function JobSetup({
   const [selected, select] = useState<string>();
   const cutOrder = job.cutOrder ?? "smallest";
   const part = job.parts.find((p) => p.id === selected) ?? job.parts[0];
-  const materials = [
-    ...job.materials,
-    ...library.materials.filter(
-      (m) => !job.materials.some((a) => a.id === m.id),
-    ),
-  ];
+  const counts = useMemo(() => placementCounts(job.sheets), [job.sheets]);
+  const materials = useMemo(() => {
+    const ids = new Set(job.materials.map((m) => m.id));
+    return [
+      ...job.materials,
+      ...library.materials.filter((m) => !ids.has(m.id)),
+    ];
+  }, [job.materials, library.materials]);
   const removePart = (id: string) =>
     onChange({
       ...job,
@@ -121,7 +126,7 @@ export function JobSetup({
                   onChange={(e) => {
                     const n = e;
                     if (Number.isInteger(n) && n >= 0 && n <= 2000)
-                      onChange(setPartQuantity(job, p.id, n));
+                      onChange(updatePartQuantity(job, p.id, n));
                   }}
                 />
                 <div className="row-part-actions">
@@ -141,7 +146,7 @@ export function JobSetup({
                   </button>
                 </div>
                 <span>
-                  {placedCount(job, p.id)} / {p.quantity}
+                  {counts.get(p.id) ?? 0} / {p.quantity}
                 </span>
               </div>
             ))}
@@ -255,7 +260,9 @@ export function JobSetup({
       <div className="job-sheets">
         <JobPanel
           sheetsOnly
-          renderPreview={renderSheetPreview}
+          renderPreview={
+            renderSheetPreview && ((sheet) => renderSheetPreview(sheet, counts))
+          }
           onSelectSheet={onSelectSheet}
           job={job}
           view={{ kind: "sheet", id: activeSheetId ?? job.sheets[0].id }}
