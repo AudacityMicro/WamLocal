@@ -8,6 +8,7 @@ import {
 } from "../core/import-settings";
 import {
   defaultMachineSettings,
+  MAX_BED_DIMENSION_MM,
   type MachineSettings,
 } from "../core/machine-settings";
 export function MachineSettingsEditor({
@@ -96,6 +97,36 @@ export function MachineSettingsEditor({
           material/thickness/quality profiles. Rates are never copied between
           machines.
         </p>
+        <section>
+          <h2>Bed size</h2>
+          <div className="field-grid">
+            <label className="field">
+              <span>Bed width · {u.unit}</span>
+              <LengthInput
+                data-default-key="width"
+                aria-label="Bed width"
+                value={current.width}
+                min={1}
+                max={MAX_BED_DIMENSION_MM}
+                onChange={(width) => change({ width })}
+              />
+            </label>
+            <label className="field">
+              <span>Bed height · {u.unit}</span>
+              <LengthInput
+                data-default-key="height"
+                aria-label="Bed height"
+                value={current.height}
+                min={1}
+                max={MAX_BED_DIMENSION_MM}
+                onChange={(height) => change({ height })}
+              />
+            </label>
+          </div>
+          <p className="micro">
+            Enter your machine's actual travel. Nesting and posting use these dimensions.
+          </p>
+        </section>
         <section>
           <h2>Cutting process</h2>
           <label className="field">
@@ -238,38 +269,6 @@ export function MachineSettingsEditor({
             Posting shows abrasive cost and other running cost separately. Enter
             0 for a cost you intentionally exclude. Stock, setup, labor and
             taxes are excluded unless included in your hourly rate.
-          </p>
-        </section>
-        <section>
-          <h2>Maximum cutting area</h2>
-          <div className="field-grid">
-            <label className="field">
-              <span>Width - {u.unit}</span>
-              <LengthInput
-                data-default-key="width"
-                aria-label="Maximum cutting width"
-                value={current.width}
-                min={1}
-                max={460}
-                onChange={(width) => change({ width })}
-              />
-            </label>
-            <label className="field">
-              <span>Height - {u.unit}</span>
-              <LengthInput
-                data-default-key="height"
-                aria-label="Maximum cutting height"
-                value={current.height}
-                min={1}
-                max={305}
-                onChange={(height) => change({ height })}
-              />
-            </label>
-          </div>
-          <p className="micro">
-            The cutting area can be reduced within the WAZER travel envelope.
-            Existing stock stays the same size and receives a warning if it
-            exceeds the area.
           </p>
         </section>
         <SettingsScope

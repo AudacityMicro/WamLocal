@@ -1,6 +1,7 @@
 import { occupiedFootprint, rotationAngles } from "./advanced-nesting";
 import {
   definitionContours,
+  BED,
   materialsCompatible,
   sheetProject,
   type Job,
@@ -84,14 +85,14 @@ function prepare(value: Workspace, rotate: boolean, seed: number) {
   const width =
     Math.min(
       project.stock.width,
-      (project.machineSettings?.width ?? Infinity) -
+      (project.machineSettings?.width ?? BED.width) -
         (project.bedOffset?.x ?? 0),
     ) -
     2 * edge;
   const height =
     Math.min(
       project.stock.height,
-      (project.machineSettings?.height ?? Infinity) -
+      (project.machineSettings?.height ?? BED.height) -
         (project.bedOffset?.y ?? 0),
     ) -
     2 * edge;

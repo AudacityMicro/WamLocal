@@ -182,7 +182,7 @@ export function SheetPreview({
     machine = job.machineSettings ?? BED;
   const base =
     fit === "bed"
-      ? { x: -12, y: -12, width: BED.width + 24, height: BED.height + 24 }
+      ? { x: -12, y: -12, width: machine.width + 24, height: machine.height + 24 }
       : {
           x: origin.x - 12,
           y: origin.y - 12,
@@ -630,8 +630,8 @@ export function SheetPreview({
             data-layer="machine-bed"
             x={0}
             y={0}
-            width={BED.width}
-            height={BED.height}
+            width={machine.width}
+            height={machine.height}
             fill="#172328"
             stroke="#53656b"
             strokeWidth=".6"
@@ -672,8 +672,8 @@ export function SheetPreview({
           <rect
             x={0}
             y={0}
-            width={BED.width}
-            height={BED.height}
+            width={machine.width}
+            height={machine.height}
             fill={`url(#${patternId})`}
             pointerEvents="none"
           />

@@ -8,6 +8,7 @@ import {
   machineSettingsSchema,
   type MachineSettings,
   defaultMachineSettings,
+  DEFAULT_BED_SIZE,
 } from "./machine-settings";
 import { z } from "zod";
 import { canonicalStockName } from "./stock-name";
@@ -226,7 +227,7 @@ export type PartDefinition = z.infer<typeof partDefinitionSchema>;
 export type Sheet = z.infer<typeof sheetSchema>;
 export type MaterialLibrary = z.infer<typeof materialLibrarySchema>;
 export type JobView = { kind: "sheet" | "part"; id: string };
-export const BED = { width: 460, height: 305 };
+export const BED = DEFAULT_BED_SIZE;
 export function defaultMaterial(machine: Job["machine"]): JobMaterial {
   return {
     ...newProject().material,
@@ -244,6 +245,7 @@ export function newJob(
   settings?: MachineSettings,
 ): Job {
   const material = defaultMaterial(machine);
+  const { width, height } = settings ?? BED;
   return {
     version: 2,
     name: "Untitled job",
@@ -263,7 +265,7 @@ export function newJob(
         id: id(),
         name: "Sheet 1",
         materialId: material.id,
-        stock: { ...newProject().stock },
+        stock: { ...newProject().stock, width, height },
         wcs: { x: 0, y: 0 },
         placements: [],
       },

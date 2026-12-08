@@ -14,6 +14,8 @@ import { distance } from "./geometry";
 import { ORIGIN_ANCHORS } from "./work-origin";
 import { closestOnPath } from "./path-math";
 import { parseSimulation } from "./gcode-simulation";
+import { defaultMachineSettings } from "./machine-settings";
+import { packSheet } from "./nesting";
 
 function fixture(machine: "desktop" | "pro" = "pro") {
   const j = newJob(machine);
@@ -56,6 +58,48 @@ function fixture(machine: "desktop" | "pro" = "pro") {
   ];
   return j;
 }
+it("posts an open centerline from the first node alongside a compensated perimeter", () => {
+  const job = fixture();
+  const part = job.parts[0];
+  part.stockToLeave = 0.2;
+  part.contours = [
+    rectangle(40, 30),
+    {
+      closed: false,
+      hole: false,
+      cut: "inside",
+      lead: 4,
+      points: [{ x: 5, y: 6 }, { x: 21, y: 6 }, { x: 21, y: 15 }],
+    },
+  ];
+  const preview = planForPosting(sheetProject(job, job.sheets[0].id));
+  const line = preview.operations.find((op) => op.contourIndex === 1)!;
+  expect(line.start).toEqual({ x: 25, y: 26 });
+  expect(line.moves.at(-1)?.to).toEqual({ x: 41, y: 35 });
+  expect(line.moves.every((m) => m.to.y === 26 || m.to.x === 41)).toBe(true);
+  const perimeter = preview.contourPlans.find((c) => c.contourIndex === 0)!;
+  expect(Math.min(...perimeter.contour.points.map((p) => p.x))).toBeCloseTo(19.4);
+  const simulated = parseSimulation(postJob(job)[0].content);
+  expect(simulated.events.find((event) => event.kind === "pierce")?.to).toEqual(line.start);
+});
+
+it("uses a saved enlarged bed for the stock, nesting and posted travel", () => {
+  const job = fixture();
+  const machine = { ...defaultMachineSettings("pro"), width: 700, height: 500 };
+  const custom = newJob("pro", machine);
+  job.machineSettings = custom.machineSettings;
+  job.sheets[0].stock = custom.sheets[0].stock;
+  expect(job.sheets[0].stock).toMatchObject({ width: 700, height: 500 });
+  job.parts[0].contours = [rectangle(550, 355)];
+  const saved = readJob(JSON.parse(JSON.stringify(job)));
+  const project = sheetProject(saved, job.sheets[0].id);
+  expect(packSheet(project, false, 100).unplaced).toEqual([]);
+  const simulation = parseSimulation(postJob(saved)[0].content);
+  expect(simulation.events.some((event) => event.kind === "cut" && event.to.x > 460)).toBe(true);
+  expect(simulation.events.some((event) => event.kind === "cut" && event.to.y > 305)).toBe(true);
+  const standard = { ...saved, machineSettings: defaultMachineSettings("pro") };
+  expect(() => postJob(standard)).toThrow(/machine cutting area/);
+});
 it("applies the saved cut strategy to preview, posting and simulation while preserving enclosing cuts", () => {
   const job = fixture();
   job.materials[0].lead = 0;

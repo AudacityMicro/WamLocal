@@ -1,4 +1,4 @@
-import { effectivePierceDiameter } from "./model";
+import { contourCutMode, effectivePierceDiameter } from "./model";
 import { contourProcess, minimumHoleTabArea } from "./tab-defaults";
 import { leadInStart, smallHolePierce } from "./lead-in";
 import { searchBudget } from "./nesting-search";
@@ -180,7 +180,7 @@ export function plan(project: Project): Plan {
           issues.push(`${p.name}: degenerate contour skipped.`);
           return [];
         }
-        const cutMode = c.cut ?? p.cut;
+        const cutMode = contourCutMode(p, c);
         const tabTargets = (c.tabs ?? []).map((tab) => ({
           point: pointOnPath(c.points, c.closed, tab.position),
           width: tab.width,
@@ -195,13 +195,9 @@ export function plan(project: Project): Plan {
             : (process.kerf / 2) *
               (cutMode === "outside" ? 1 : -1) *
               (c.cut ? 1 : c.hole ? -1 : 1);
-        if (!c.closed && cutMode !== "centerline")
-          issues.push(`${p.name}: open contour requires centerline cutting.`);
         const allowance = c.closed
           ? (p.stockToLeave ?? 0) * (c.hole ? -1 : 1)
           : 0;
-        if (!c.closed && p.stockToLeave)
-          issues.push(`${p.name}: stock to leave requires a closed contour.`);
         const useAutomaticTabs =
           c.closed &&
           c.tabMode !== "none" &&

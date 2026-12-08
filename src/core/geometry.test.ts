@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { MAX_BED_DIMENSION_MM } from "./machine-settings";
 import {
   rectangle,
   circle,
@@ -136,7 +137,10 @@ describe("project exchange", () => {
     const p = newProject();
     p.parts = [makePart("test", [rectangle()])];
     expect(() =>
-      projectSchema.parse({ ...p, stock: { ...p.stock, width: 500 } }),
+      projectSchema.parse({
+        ...p,
+        stock: { ...p.stock, width: MAX_BED_DIMENSION_MM + 1 },
+      }),
     ).toThrow();
     expect(() =>
       projectSchema.parse({ ...p, parts: [p.parts[0], p.parts[0]] }),

@@ -1,5 +1,5 @@
 import type { Contour, Point, Project } from "./model";
-import { effectivePierceDiameter } from "./model";
+import { contourCutMode, effectivePierceDiameter } from "./model";
 import {
   plan,
   distance,
@@ -141,9 +141,7 @@ export function planForPosting(
     // The base plan begins with a rapid and, for compensated paths, a lead.
     const hasLead =
       !cp.pierceOnly &&
-      project.parts.find((p) => p.id === partId) &&
-      (contour.cut ?? project.parts.find((p) => p.id === partId)!.cut) !==
-        "centerline" &&
+      contourCutMode(own, contour) !== "centerline" &&
       process.lead > 0;
     const lead = hasLead ? process.lead : 0;
     let segments = cp.moves.slice(hasLead ? 2 : 1);

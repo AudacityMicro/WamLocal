@@ -34,6 +34,13 @@ export function PartProcessEditor({
         point.
       </p>
     );
+  if (!contour.closed)
+    return (
+      <section>
+        <h3>CONTOUR CUT SETTINGS</h3>
+        <p className="micro">Contour {selected + 1} · Open path · Centerline cut</p>
+      </section>
+    );
   const role = contour.hole ? "holes" : "outer";
   const inherited = contourCutDefaults(baseProcess, tabRules, role);
   const update = (change: Partial<typeof contour>) =>
@@ -69,12 +76,7 @@ export function PartProcessEditor({
       <section>
         <h3>CONTOUR CUT SETTINGS</h3>
         <p className="micro">
-          Contour {selected + 1} -{" "}
-          {contour.hole
-            ? "Hole"
-            : contour.closed
-              ? "Outer profile"
-              : "Open path"}
+          Contour {selected + 1} · {contour.hole ? "Hole" : "Outer profile"}
         </p>
         <label className="field">
           <span>Contour lead-in length - {u.unit}</span>
@@ -139,7 +141,6 @@ export function PartProcessEditor({
         <label className="field">
           <span>Contour role</span>
           <select
-            disabled={!contour.closed}
             value={contour.hole ? "hole" : "outer"}
             onChange={(e) => update({ hole: e.target.value === "hole" })}
           >
@@ -170,7 +171,6 @@ export function PartProcessEditor({
         <label className="field">
           <span>Tab placement</span>
           <select
-            disabled={!contour.closed}
             data-default-key="tabMode"
             value={contour.tabMode ?? "auto"}
             onChange={(e) =>
@@ -184,13 +184,12 @@ export function PartProcessEditor({
         </label>
         <div className="button-row">
           <button
-            disabled={!contour.closed}
             aria-pressed={placingTabs}
             onClick={onTabs}
           >
             Place tabs on profile
           </button>
-          <button disabled={!contour.closed} onClick={onEntry}>
+          <button onClick={onEntry}>
             Set pierce entry
           </button>
         </div>

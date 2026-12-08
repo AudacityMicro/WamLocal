@@ -9,7 +9,8 @@ import {
 import { SettingsScope } from "./SettingDefaults";
 import type { Job, JobMaterial, MaterialLibrary } from "../core/job";
 import type { ContourRules } from "../core/model";
-import { jobSchema } from "../core/job";
+import { BED, jobSchema } from "../core/job";
+import { MAX_BED_DIMENSION_MM } from "../core/machine-settings";
 import { setJobMaterial } from "../core/job-ops";
 import {
   DEFAULT_MIN_HOLE_AREA_MM2,
@@ -34,6 +35,7 @@ export function JobSettings({
   const u = useDisplayUnits(),
     sheet = job.sheets[0];
   const material = job.materials.find((m) => m.id === sheet.materialId)!;
+  const bed = job.machineSettings ?? BED;
   const [role, setRole] = useState<"holes" | "outer">("outer");
   const tabs = job.tabRules ?? materialTabDefaults(material);
   const values = contourCutDefaults(material, tabs, role);
@@ -53,6 +55,14 @@ export function JobSettings({
     );
   const updateRole = (change: ContourRules) =>
     updateTabs({ [role]: { ...tabs[role], ...change } });
+  const updateStock = (change: Partial<typeof sheet.stock>) =>
+    onChange(
+      jobSchema.parse({
+        ...job,
+        sharedSetup: true,
+        sheets: job.sheets.map((s) => ({ ...s, stock: { ...s.stock, ...change } })),
+      }),
+    );
   return (
     <>
       <SettingsScope
@@ -67,8 +77,8 @@ export function JobSettings({
           "job.workOriginReference": sheet.workOriginReference ?? "sheet",
         }}
         fallbacks={{
-          "stock.width": 460,
-          "stock.height": 305,
+          "stock.width": bed.width,
+          "stock.height": bed.height,
           "stock.margin": 8,
           "stock.spacing": 4,
           "job.workOrigin": "top-left",
@@ -155,23 +165,20 @@ export function JobSettings({
                   aria-label={`Job ${key}`}
                   value={sheet.stock[key]}
                   min={key === "width" || key === "height" ? 1 : 0}
-                  max={key === "width" ? 460 : key === "height" ? 305 : 100}
-                  onChange={(value) =>
-                    onChange(
-                      jobSchema.parse({
-                        ...job,
-                        sharedSetup: true,
-                        sheets: job.sheets.map((s) => ({
-                          ...s,
-                          stock: { ...s.stock, [key]: value },
-                        })),
-                      }),
-                    )
+                  max={
+                    key === "width" || key === "height" ? MAX_BED_DIMENSION_MM : 100
                   }
+                  onChange={(value) => updateStock({ [key]: value })}
                 />
               </label>
             ))}
           </div>
+          <button
+            type="button"
+            onClick={() => updateStock({ width: bed.width, height: bed.height })}
+          >
+            Use bed dimensions for sheets
+          </button>
           <label className="field">
             <span>WCS reference</span>
             <select

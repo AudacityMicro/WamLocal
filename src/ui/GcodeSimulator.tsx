@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { Job, Sheet } from "../core/job";
+import { BED, type Job, type Sheet } from "../core/job";
 import { postJob } from "../core/postprocessor";
 import { parseSimulation, simulationAt } from "../core/gcode-simulation";
 import { LengthInput, useDisplayUnits } from "./display-units";
@@ -21,8 +21,9 @@ export function GcodeSimulator({
   const [fitBed, setFitBed] = useState(false);
   const previewSvg = useRef<SVGSVGElement>(null);
   const [camera, setCamera] = useState({ zoom: 1, x: 0, y: 0 });
+  const bed = job.machineSettings ?? BED;
   const base = fitBed
-    ? { x: -10, y: -10, width: 480, height: 325 }
+    ? { x: -10, y: -10, width: bed.width + 20, height: bed.height + 20 }
     : {
         x: sheet.wcs.x - 5,
         y: sheet.wcs.y - 5,
@@ -262,8 +263,8 @@ export function GcodeSimulator({
                 aria-label="G-code simulation preview"
               >
                 <rect
-                  width="460"
-                  height="305"
+                  width={bed.width}
+                  height={bed.height}
                   fill="#10191e"
                   stroke="#67818a"
                 />

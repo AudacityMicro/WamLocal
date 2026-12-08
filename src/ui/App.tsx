@@ -398,6 +398,11 @@ export default function App() {
     [playing, setPlaying] = useState(false),
     [draft, setDraft] = useState<Point[]>([]),
     [dxfUnits, setDxfUnits] = useState<"mm" | "in">("mm");
+  const previewBed = mode === "part" ? BED : cuttingArea;
+  const rulerStep = Math.max(
+    50,
+    Math.ceil(Math.max(previewBed.width, previewBed.height) / 1000) * 50,
+  );
   useEffect(() => {
     const saved = library.settingDefaults?.["import.dxfUnits"];
     if (libraryReady && (saved === "mm" || saved === "in")) setDxfUnits(saved);
@@ -3044,7 +3049,7 @@ export default function App() {
                   <svg
                     ref={svg}
                     className={`bed tool-${tool}`}
-                    viewBox={`${-24 + pan.x} ${-22 + pan.y} ${(BED.width + 48) / zoom} ${(BED.height + 44) / zoom}`}
+                    viewBox={`${-24 + pan.x} ${-22 + pan.y} ${(previewBed.width + 48) / zoom} ${(previewBed.height + 44) / zoom}`}
                     onPointerDown={(e) => {
                       if (e.button === 1 || e.altKey) {
                         e.preventDefault();
@@ -3185,8 +3190,8 @@ export default function App() {
                         data-layer="part-editor-grid"
                         x={-24 + pan.x}
                         y={-22 + pan.y}
-                        width={(BED.width + 48) / zoom}
-                        height={(BED.height + 44) / zoom}
+                        width={(previewBed.width + 48) / zoom}
+                        height={(previewBed.height + 44) / zoom}
                         fill="url(#major)"
                       />
                     ) : (
@@ -3195,8 +3200,8 @@ export default function App() {
                           data-layer="wazer-bed"
                           x="0"
                           y="0"
-                          width={BED.width}
-                          height={BED.height}
+                          width={previewBed.width}
+                          height={previewBed.height}
                           fill="#1c282e"
                           stroke="#6c858f"
                           strokeWidth="0.7"
@@ -3204,8 +3209,8 @@ export default function App() {
                         <rect
                           x="0"
                           y="0"
-                          width={BED.width}
-                          height={BED.height}
+                          width={previewBed.width}
+                          height={previewBed.height}
                           fill="url(#major)"
                           pointerEvents="none"
                         />
@@ -3257,30 +3262,30 @@ export default function App() {
                           strokeDasharray="2 2"
                         />
                         {Array.from(
-                          { length: Math.floor(BED.width / 50) + 1 },
+                          { length: Math.floor(previewBed.width / rulerStep) + 1 },
                           (_, i) => (
                             <text
                               className="ruler"
                               key={`x${i}`}
-                              x={u.number(i * 50)}
+                              x={i * rulerStep}
                               y="-5"
                               textAnchor="middle"
                             >
-                              {u.number(i * 50)}
+                              {u.number(i * rulerStep)}
                             </text>
                           ),
                         )}
                         {Array.from(
-                          { length: Math.floor(BED.height / 50) + 1 },
+                          { length: Math.floor(previewBed.height / rulerStep) + 1 },
                           (_, i) => (
                             <text
                               className="ruler"
                               key={`y${i}`}
                               x="-6"
-                              y={i * 50 + 1}
+                              y={i * rulerStep + 1}
                               textAnchor="end"
                             >
-                              {u.number(i * 50)}
+                              {u.number(i * rulerStep)}
                             </text>
                           ),
                         )}
@@ -3490,8 +3495,8 @@ export default function App() {
                           view={{
                             x: -24 + pan.x - origin.x,
                             y: -22 + pan.y - origin.y,
-                            width: (BED.width + 48) / zoom,
-                            height: (BED.height + 44) / zoom,
+                            width: (previewBed.width + 48) / zoom,
+                            height: (previewBed.height + 44) / zoom,
                           }}
                           onDuplicate={duplicate}
                           onDelete={remove}
@@ -3657,20 +3662,20 @@ export default function App() {
                         onClick={() => {
                           const fit = Math.min(
                             5,
-                            (BED.width + 48) / (project.stock.width + 40),
-                            (BED.height + 44) / (project.stock.height + 40),
+                            (previewBed.width + 48) / (project.stock.width + 40),
+                            (previewBed.height + 44) / (project.stock.height + 40),
                           );
                           setZoom(fit);
                           setPan({
                             x:
                               origin.x +
                               project.stock.width / 2 -
-                              (BED.width + 48) / fit / 2 +
+                              (previewBed.width + 48) / fit / 2 +
                               24,
                             y:
                               origin.y +
                               project.stock.height / 2 -
-                              (BED.height + 44) / fit / 2 +
+                              (previewBed.height + 44) / fit / 2 +
                               22,
                           });
                         }}
