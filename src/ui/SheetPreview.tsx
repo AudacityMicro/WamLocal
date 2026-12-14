@@ -21,15 +21,15 @@ import {
   Plus,
 } from "lucide-react";
 import {
-  sheetProject,
+  previewSheetProject,
   cutGeometryKey,
   BED,
   materialsCompatible,
   type Job,
   type Sheet,
 } from "../core/job";
-import { transformed, partBounds, type Move } from "../core/geometry";
-import { planForPosting as plan } from "../core/postprocessor";
+import { transformed, partBounds } from "../core/geometry";
+import { useSheetPaths } from "./use-sheet-paths";
 import type { CutPicks, Part, Point } from "../core/model";
 import {
   isSheetLayoutLegal,
@@ -106,7 +106,7 @@ export function SheetPreview({
   onAdd: (sheetId: string, partId: string) => void;
   onEnforceSpacing: (sheetId: string, enforce: boolean) => void;
   onSnapAlignment: (sheetId: string, enabled: boolean) => void;
-  onEdit: (id: string) => void;
+  onEdit: (id: string, panel?: "cuts") => void;
   onNest: (id: string) => void;
   onPost: (id?: string) => void;
   disabled?: boolean;
@@ -168,26 +168,11 @@ export function SheetPreview({
   const [box, setBox] = useState<{ start: Point; end: Point } | null>(null);
   const boxRef = useRef<typeof box>(null);
   const selectedSet = new Set(selectedIds);
-  const project = useMemo(() => sheetProject(job, sheet.id), [job, sheet.id]);
+  const project = useMemo(() => previewSheetProject(job, sheet.id), [job, sheet.id]);
   const picking = pickingOrder && job.cutOrder === "pick-order" && !disabled;
   const picks = project.cutPicks ?? [];
-  const paths = useMemo(
-    () => (showPaths || showOrder || picking ? plan(project) : null),
-    [project, showPaths, showOrder, picking],
-  );
-  const pathRuns = useMemo(() => {
-    const runs: { kind: Move["kind"]; segments: string[] }[] = [];
-    if (!showPaths || !paths) return [];
-    for (const { from, to, kind } of paths.moves) {
-      let run = runs.at(-1);
-      if (run?.kind !== kind) {
-        run = { kind, segments: [] };
-        runs.push(run);
-      }
-      run.segments.push(`M${from.x},${from.y}L${to.x},${to.y}`);
-    }
-    return runs.map(({ kind, segments }) => ({ kind, d: segments.join(" ") }));
-  }, [showPaths, paths]);
+  const needPaths = showPaths || showOrder || picking;
+  const paths = useSheetPaths(project, needPaths);
   const pickable = useMemo(
     () =>
       new Set(
@@ -511,6 +496,7 @@ export function SheetPreview({
           <Magnet size={15} />
         </button>
       </div>
+      {needPaths && !paths && <div role="status" className="preview-loading">Updating toolpaths…</div>}
       <div className="sheet-preview-canvas">
         <svg
           ref={svg}
@@ -871,7 +857,7 @@ export function SheetPreview({
             )}
             {showPaths && !draft && paths && (
               <g data-layer="toolpaths" pointerEvents="none">
-                {pathRuns.map(({ kind, d }, i) => (
+                {paths.runs.map(({ kind, d }, i) => (
                   <path
                     key={i}
                     d={d}
@@ -1032,6 +1018,13 @@ export function SheetPreview({
               }
             >
               <Pencil size={15} />
+            </button>
+            <button
+              title="Edit tabs on every copy of this part"
+              aria-label={`Edit tabs for ${selected.name} on ${sheet.name}`}
+              onClick={() => selected.definitionId && onEdit(selected.definitionId, "cuts")}
+            >
+              Edit tabs
             </button>
             <button
               title="Duplicate placement"

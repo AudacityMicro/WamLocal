@@ -275,10 +275,30 @@
   margin: 6px 0 12px;
 }
 .tab-choices {
-  display: flex;
-  gap: 5px;
-  flex-wrap: wrap;
+  display: grid;
+  gap: 3px;
+  max-height: 150px;
+  overflow: auto;
   margin-bottom: 9px;
+}
+.tab-choice {
+  display: grid;
+  grid-template-columns: 1fr 30px;
+  gap: 3px;
+}
+.tab-choice button:first-child {
+  display: grid;
+  grid-template-columns: auto 1fr 52px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.tab-choice button:last-child:hover {
+  color: #efb4a7;
+}
+.preview-loading {
+  padding: 6px 12px;
+  color: #c1d6dc;
+  font-size: 11px;
 }
 .part-tab-editor button[aria-pressed="true"] {
   color: #ffdf86;

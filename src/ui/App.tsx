@@ -23,6 +23,7 @@ import {
   materialTabDefaults,
   newPartDefaults,
 } from "../core/setting-defaults";
+import { pathRuns } from "./preview-paths";
 import { SheetPreview } from "./SheetPreview";
 import { postJob, planForPosting as plan } from "../core/postprocessor";
 import { PostReport, type PostReportData } from "./PostReport";
@@ -52,7 +53,7 @@ import {
 } from "./display-units";
 import { PresetSelector } from "./PresetSelector";
 import { workOriginPoint, originLabel } from "../core/work-origin";
-import { useState, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useState, useEffect, useMemo, useRef, useLayoutEffect, type ReactNode } from "react";
 import {
   MousePointer2,
   PenTool,
@@ -118,6 +119,8 @@ import {
   readJob,
   newJob,
   viewProject,
+  previewSheetProject,
+  editContourSettings,
   jobSchema,
   parseJobEdit,
   materialLibrarySchema,
@@ -272,7 +275,7 @@ export default function App() {
     ? view
     : { kind: "sheet", id: job.sheets[0].id };
   const project = useMemo(
-    () => viewProject(job, activeView),
+    () => activeView.kind === "sheet" ? previewSheetProject(job, activeView.id) : viewProject(job, activeView),
     [job, activeView.kind, activeView.id],
   );
   const activeSheet =
@@ -361,6 +364,7 @@ export default function App() {
   const partReturn = useRef<{
     mode: Mode;
     view: JobView;
+    scrollTop: number;
     zoom: number;
     pan: Point;
   } | null>(null);
@@ -540,10 +544,16 @@ export default function App() {
   const tabsByContour = useMemo(() => cutPart
     ? transformed(cutPart).map((c, i) => editableTabs(cutPart, i, preview, c.points))
     : [], [cutPart, preview]);
+  const copyCount = useMemo(() => cutPart ? placedCount(job, cutPart.id) : 0, [job.sheets, cutPart?.id]);
   const contourTabs = tabsByContour[contourIndex] ?? [];
   const cutContour = cutPart?.contours[contourIndex];
   function editPartContours(next: Part) {
-    editJob({ ...job, parts: job.parts.map(p => p.id === next.id ? { ...p, contours: next.contours } : p) });
+    if (!cutPart) return;
+    try {
+      commitJob(editContourSettings(job, cutPart, next));
+    } catch (error) {
+      notify((error as Error).message);
+    }
   }
   function changeCutContour(index: number, change: Partial<Part["contours"][number]>) {
     if (!cutPart?.contours[index]) return;
@@ -670,12 +680,14 @@ export default function App() {
   function setProject(next: Project) {
     setJob((previous) => editView(previous, activeView, next));
   }
+  function commitJob(next: Job) {
+    setHistory((h) => [...h.slice(-79), job]);
+    setFuture([]);
+    setJob(next);
+  }
   function editJob(next: Job) {
     try {
-      const valid = parseJobEdit(job, next);
-      setHistory((h) => [...h.slice(-79), job]);
-      setFuture([]);
-      setJob(valid);
+      commitJob(parseJobEdit(job, next));
     } catch (e) {
       notify((e as Error).message);
     }
@@ -704,10 +716,19 @@ export default function App() {
       y: b.y + b.height / 2 - (BED.height + 44) / fit / 2 + 22,
     });
   }
+  useLayoutEffect(() => {
+    if (mode !== "job" || !partReturn.current) return;
+    const setup = document.querySelector(".job-setup");
+    if (setup) setup.scrollTop = partReturn.current.scrollTop;
+    partReturn.current = null;
+  }, [mode]);
   function openView(next: JobView) {
     if (next.kind === "part") {
       if (mode !== "part") {
-        partReturn.current = { mode, view: activeView, zoom, pan };
+        partReturn.current = {
+          mode, view: activeView, zoom, pan,
+          scrollTop: document.querySelector(".job-setup")?.scrollTop ?? 0,
+        };
         setPartPanel("geometry");
       }
       fitPart(job.parts.find((p) => p.id === next.id));
@@ -1845,10 +1866,9 @@ export default function App() {
       `${parts.length} of ${files.length - consumedAssets.size} drawings imported${consumedAssets.size ? `; ${consumedAssets.size} supporting assets embedded` : ""}${[...failures, ...notices].length ? " - " + [...failures, ...notices].join(" - ") : ""}`,
     );
   }
-  const visible = preview.moves.slice(
-    0,
-    Math.ceil((preview.moves.length * progress) / 100),
-  );
+  const visible = useMemo(() => pathRuns(preview.moves.slice(
+    0, Math.ceil((preview.moves.length * progress) / 100),
+  )), [preview.moves, progress]);
   const commands = [
     {
       name: "Machine settings",
@@ -2457,7 +2477,7 @@ export default function App() {
                             setTool("select");
                           }}
                           onChange={change => changeCutContour(contourIndex, change)}
-                          onDelete={() => deleteTab(contourIndex, cutSelection.tab)}
+                          onDelete={(index) => deleteTab(contourIndex, index)}
                         />
                         <div className="field-grid">
                           <NumberField
@@ -2879,7 +2899,10 @@ export default function App() {
                       setSelected(null);
                       setControlsId(null);
                     }}
-                    onEdit={(id) => openView({ kind: "part", id })}
+                    onEdit={(id, panel) => {
+                      openView({ kind: "part", id });
+                      if (panel) setPartPanel(panel);
+                    }}
                     onNest={(id) => runNest(false, id)}
                   />
                 )}
@@ -2997,7 +3020,9 @@ export default function App() {
                       {mode === "part" ? (
                         <>
                           {definition?.name}
-                          <span>Geometry, contours and cutting settings</span>
+                          <span>{cutPart
+                            ? copyCount ? `Tab changes apply to ${copyCount} placed ${copyCount === 1 ? "copy" : "copies"}` : "Editing source part"
+                            : "Geometry, contours and cutting settings"}</span>
                         </>
                       ) : (
                         <>
@@ -3572,12 +3597,10 @@ export default function App() {
                         : null}
                       {showCutPreview
                         ? visible.map((m, i) => (
-                            <line
+                            <path
                               key={i}
-                              x1={m.from.x}
-                              y1={m.from.y}
-                              x2={m.to.x}
-                              y2={m.to.y}
+                              d={m.d}
+                              fill="none"
                               stroke={
                                 m.kind === "rapid"
                                   ? "#75979f"

@@ -259,6 +259,23 @@ export function parseJobEdit(previous: Job, next: Job): Job {
     }),
   });
 }
+const cutFields = contourSchema.omit({ points: true, closed: true });
+
+/** Only cut settings can change here. Preserve the validated points, placement
+ * arrays, and STEP faces across undo steps, even for a fully nested job. */
+export function editContourSettings(job: Job, source: Project["parts"][number], next: Project["parts"][number]): Job {
+  const parts = job.parts.map(part => {
+    if (part.id !== source.id) return part;
+    const contours = part.contours.map((contour, i) => {
+      const changed = next.contours[i];
+      if (changed === source.contours[i]) return contour;
+      return { ...contour, ...cutFields.parse(changed) };
+    });
+    return { ...part, contours };
+  });
+  return { ...job, parts };
+}
+
 export const materialLibrarySchema = z.object({
   version: z.literal(1),
   settingDefaults: savedDefaultsSchema.optional(),
@@ -411,14 +428,30 @@ export function sheetCutPicks(job: Job, sheet: Sheet): NonNullable<Sheet["cutPic
     return [{ ...pick, contourIndex: index, geometryKey: pick.geometryKey ?? cutGeometryKey(contours[index]) }];
   });
 }
+// Reuse validated CAD arrays in read-only previews. CAM callers still get
+// independent geometry for every placement through the full project schema.
+const sheetPreviewSchema = projectSchema.safeExtend({
+  parts: z.array(partSchema.extend({
+    contours: unchangedGeometryPart.shape.contours,
+    stepSource: unchangedGeometryPart.shape.stepSource,
+  })).max(2000),
+});
+export function previewSheetProject(job: Job, sheetId: string): Project {
+  return buildSheetProject(job, sheetId, sheetPreviewSchema);
+}
+
 export function sheetProject(job: Job, sheetId: string): Project {
+  return buildSheetProject(job, sheetId, projectSchema);
+}
+
+function buildSheetProject(job: Job, sheetId: string, schema: z.ZodType<Project>): Project {
   const sheet = job.sheets.find((s) => s.id === sheetId);
   if (!sheet) throw Error("Unknown sheet");
   const materials = new Map(job.materials.map((m) => [m.id, m]));
   const definitions = new Map(job.parts.map((p) => [p.id, p]));
   const normalized = new Map<string, Project["parts"][number]["contours"]>();
   const material = materials.get(sheet.materialId)!;
-  return projectSchema.parse({
+  return schema.parse({
     version: 1,
     name: job.name,
     machine: job.machine,

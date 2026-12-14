@@ -31,7 +31,7 @@ export function PartTabEditor({
   onSelect: (index: number | null) => void;
   onChange: (change: Partial<Contour>) => void;
   onTogglePlace: () => void;
-  onDelete: () => void;
+  onDelete: (index: number) => void;
 }) {
   const u = useDisplayUnits();
   const selected = tabIndex === null ? undefined : tabs[tabIndex];
@@ -105,15 +105,26 @@ export function PartTabEditor({
               aria-label="Tabs on selected contour"
             >
               {tabs.map((tab, i) => (
-                <button
-                  key={i}
-                  type="button"
-                  aria-pressed={i === tabIndex}
-                  title={`Tab ${i + 1} · ${u.length(tab.width)} wide`}
-                  onClick={() => onSelect(i)}
-                >
-                  Tab {i + 1}
-                </button>
+                <div className="tab-choice" key={i}>
+                  <button
+                    type="button"
+                    aria-label={`Tab ${i + 1}`}
+                    aria-pressed={i === tabIndex}
+                    title={`Tab ${i + 1} · ${u.length(tab.width)} wide`}
+                    onClick={() => onSelect(i)}
+                  >
+                    <span>Tab {i + 1}</span>
+                    <span>{u.length(tab.width)}</span>
+                    <span>{Number((tab.position * 100).toFixed(2))}%</span>
+                  </button>
+                  <button
+                    aria-label={`Remove tab ${i + 1}`}
+                    title={`Delete tab ${i + 1}`}
+                    onClick={() => onDelete(i)}
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
               ))}
             </div>
           )}
@@ -126,7 +137,7 @@ export function PartTabEditor({
                 <strong>Tab {tabIndex + 1}</strong>
                 <button
                   type="button"
-                  onClick={onDelete}
+                  onClick={() => onDelete(tabIndex)}
                   aria-label={`Delete tab ${tabIndex + 1}`}
                 >
                   <Trash2 size={13} /> Delete tab
