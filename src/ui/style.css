@@ -1564,7 +1564,7 @@ section h3 {
 }
 
 .setup-table .setup-row {
-  grid-template-columns: minmax(160px, 1fr) 90px 80px 80px;
+  grid-template-columns: minmax(160px, 1fr) 90px 145px 80px;
 }
 
 .setting-default-menu {

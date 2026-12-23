@@ -87,7 +87,7 @@ function pointSegment(p: Point, a: Point, b: Point) {
 }
 const cross = (a: Point, b: Point, c: Point) =>
   (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-function segmentDistance(a: Point, b: Point, c: Point, d: Point) {
+export function segmentDistance(a: Point, b: Point, c: Point, d: Point) {
   if (
     cross(a, b, c) * cross(a, b, d) < 0 &&
     cross(c, d, a) * cross(c, d, b) < 0

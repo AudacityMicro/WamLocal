@@ -2739,6 +2739,7 @@ export default function App() {
             )}
             {mode === "job" ? (
               <JobSetup
+                onMessage={notify}
                 onMaterialEdit={(mode, material) => {
                   const existing = matchingDefaultMaterial(library, material);
                   setMaterialEditor({

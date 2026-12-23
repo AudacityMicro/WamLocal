@@ -1,7 +1,8 @@
 import { NumericInput } from "./NumericInput";
 import { PartThumbnail } from "./PartThumbnail";
 import { JobSettings } from "./JobSettings";
-import { Pencil, Trash2, Upload } from "lucide-react";
+import { Pencil, Scissors, Trash2, Upload } from "lucide-react";
+import { splitParts } from "../core/split-parts";
 import { JobPanel } from "./JobPanel";
 import { useMemo, useState, type ReactNode } from "react";
 import {
@@ -31,7 +32,9 @@ export function JobSetup({
   nestingPanel,
   nestingBusy = false,
   onMaterialEdit,
+  onMessage,
 }: {
+  onMessage: (message: string) => void;
   onMaterialEdit?: (mode: "new" | "edit", material: JobMaterial) => void;
   activeSheetId?: string;
   renderSheetPreview?: (
@@ -130,6 +133,25 @@ export function JobSetup({
                   }}
                 />
                 <div className="row-part-actions">
+                  {!p.stepSource && p.contours.filter(c => !c.hole).length > 1 && (
+                    <button
+                      title="Split into parts · Keep holes with their outlines"
+                      aria-label={`Split into parts ${p.name}`}
+                      disabled={nestingBusy}
+                      onClick={() => {
+                        try {
+                          const next = splitParts(job, p);
+                          onChange(next);
+                          select(next.parts[job.parts.indexOf(p)].id);
+                          onMessage(`Split ${p.name} into ${next.parts.length - job.parts.length + 1} parts. Ctrl+Z to undo.`);
+                        } catch (error) {
+                          onMessage((error as Error).message);
+                        }
+                      }}
+                    >
+                      <Scissors size={15} /> Split
+                    </button>
+                  )}
                   <button
                     title="Edit part"
                     aria-label={`Edit part ${p.name}`}

@@ -6,6 +6,19 @@ export async function verifyWorkbench(page) {
   page.setDefaultTimeout(15000);
   page.on('dialog', dialog => dialog.accept());
   await page.getByRole('button',{name:'Jobs',exact:true}).click();
+  const parts = page.locator('.setup-row .part-name-button');
+  const initialParts = await parts.count();
+  await page.locator('input[type=file][multiple]').setInputFiles({
+    name:'kit.svg', mimeType:'image/svg+xml',
+    buffer:Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="80mm" height="30mm" viewBox="0 0 80 30"><path d="M0 0H30V30H0Z M8 8H12V12H8Z M40 0H70V30H40Z"/></svg>'),
+  });
+  await page.getByRole('button',{name:'Split into parts kit.svg'}).click();
+  await page.getByRole('button',{name:'Edit part kit · 2',exact:true}).waitFor();
+  assert.equal(await parts.count(),initialParts + 2);
+  await page.keyboard.press('Control+z');
+  await page.getByRole('button',{name:'Split into parts kit.svg'}).waitFor();
+  assert.equal(await parts.count(),initialParts + 1);
+  await page.getByRole('button',{name:'Delete part kit.svg',exact:true}).click();
   await page.getByRole('button',{name:'New part',exact:true}).click();
   await page.getByRole('button',{name:'Rectangle',exact:true}).click();
   await page.getByRole('tab',{name:'Cuts & tabs',exact:true}).click();
