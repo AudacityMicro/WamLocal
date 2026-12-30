@@ -78,13 +78,15 @@ it("posts a plate with two undersize holes as centroid pierces and no perimeter 
   const posted = postJob(job)[0];
   expect(posted.operations).toBe(6);
   expect(posted.pierceOnlyOperations).toBe(2);
-  expect(posted.pierceSeconds).toBe(30);
+  expect(posted.pierceSeconds).toBe(32);
   const groups = posted.content
     .split(/\r?\nM3\r?\n/)
     .slice(1)
     .map((s) => s.split(/\r?\nM5/)[0]);
   expect(groups).toHaveLength(6);
   expect(groups.filter((s) => !/^G1 /m.test(s))).toHaveLength(2);
+  for (const group of groups)
+    expect(group.split(/\r?\n/)[1]).toBe(/^G1 /m.test(group) ? "G4 S5" : "G4 S6");
   const simulation = parseSimulation(posted.content);
   expect(simulation.events.filter((e) => e.kind === "pierce")).toHaveLength(6);
 });

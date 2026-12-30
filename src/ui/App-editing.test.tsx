@@ -4,8 +4,10 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import App from "./App";
 import { MCP_TOOL_GROUPS } from "./mcp-guide";
-import { newJob } from "../core/job";
+import { newJob, sheetProject, type Job } from "../core/job";
 import { makePart, rectangle } from "../core/model";
+import { editableTabs } from "../core/part-cut-handles";
+import { planForPosting } from "../core/postprocessor";
 let root: Root | undefined, host: HTMLDivElement | undefined;
 afterEach(async () => {
   if (root) await act(() => root!.unmount());
@@ -370,4 +372,62 @@ it("edits .005-inch stock allowance in the real part panel and saves the model w
     ),
   );
   expect(host.querySelectorAll("[data-tab-handle]")).toHaveLength(2);
+});
+
+it("saves a tab edit on the chosen hole across sheet copies and preserves the other part and contour", async () => {
+  const job = newJob();
+  job.tabRules!.minHoleArea = 0;
+  const hole = {
+    ...rectangle(15, 10), hole: true,
+    points: rectangle(15, 10).points.map(({ x, y }) => ({ x: x + 8, y: y + 7 })),
+  };
+  job.parts = ["Bracket", "Cover"].map(name => ({
+    ...makePart(name, [rectangle(50, 30), hole]),
+    quantity: 2, materialId: job.materials[0].id,
+  }));
+  job.sheets[0].placements = [0, 1].map(i => ({
+    id: `copy-${i}`, partId: job.parts[1].id, x: 90 + i * 100, y: 80, rotation: i * 90, scale: 1,
+  }));
+  let command = (_s: string) => {};
+  const save = vi.fn(async (_job: Job) => ({ path: "tabs.wam" }));
+  window.jobFiles = {
+    open: async () => ({ job, path: "tabs.wam" }), save,
+    post: vi.fn(), reset: vi.fn(), confirmDiscard: async () => "discard",
+    updateViewPreferences: vi.fn(), setDirty: vi.fn(), close: vi.fn(),
+    onCommand: cb => { command = cb; return () => {}; },
+  };
+  await freshApp();
+  await act(async () => command("open"));
+  await click('button[aria-label="Edit part Cover"]');
+  await act(() => [...host!.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+    .find(b => b.textContent === "Cuts & tabs")!.click());
+  await act(() => host!.querySelector<SVGElement>('[data-tab-handle="1-0"]')!.focus());
+  const width = host!.querySelector<HTMLInputElement>('[aria-label="Tab 1 width"]')!;
+  await inputText(width, "1.25");
+  await act(() => width.blur());
+  const location = host!.querySelector<HTMLInputElement>('[aria-label="Tab 1 location"]')!;
+  await inputText(location, "28");
+  await act(() => location.blur());
+  await click('button[title^="Tab 2 ·"]');
+  await click('[aria-label="Delete tab 2"]');
+  await act(async () => command("save"));
+  const saved = save.mock.calls.at(-1)![0];
+  expect(saved.parts[0].contours).toEqual(job.parts[0].contours);
+  expect(saved.parts[1].contours[0]).toEqual(job.parts[1].contours[0]);
+  expect(saved.parts[1].contours[1]).toMatchObject({
+    tabMode: "manual", tabs: [{ position: 0.28, width: 1.25 }],
+  });
+  expect(saved.parts[1].process).toEqual(job.parts[1].process);
+  const sheet = sheetProject(saved, saved.sheets[0].id);
+  const planned = planForPosting(sheet);
+  for (const copy of sheet.parts) {
+    expect(editableTabs(copy, 1, planned)).toEqual([{ position: 0.28, width: 1.25 }]);
+    expect(planned.contourPlans.find(c => c.partId === copy.id && c.contourIndex === 1)!
+      .moves.some(move => move.kind === "tab")).toBe(true);
+  }
+  await click('button[title^="Tab 1 ·"]');
+  await selectValue(".workspace-switch select", `part:${job.parts[0].id}`);
+  expect(host!.querySelector('.part-editor-tabs [aria-selected="true"]')?.textContent).toBe("Cuts & tabs");
+  expect(host!.querySelector(".selected-tab-editor")).toBeNull();
+  expect(host!.querySelectorAll('[data-tab-handle^="1-"]')).toHaveLength(2);
 });

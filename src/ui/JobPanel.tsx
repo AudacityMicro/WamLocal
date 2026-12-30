@@ -1,3 +1,5 @@
+import { GlassColor } from "./GlassColor";
+import { MAX_BED_DIMENSION_MM } from "../core/machine-settings";
 import { NumericInput } from "./NumericInput";
 import { PartThumbnail } from "./PartThumbnail";
 import type { ReactNode } from "react";
@@ -23,6 +25,7 @@ import {
 export function JobPanel({
   renderPreview,
   presets,
+  colors,
   sheetsOnly = false,
   job,
   view,
@@ -36,6 +39,7 @@ export function JobPanel({
 }: {
   renderPreview?: (sheet: Sheet) => ReactNode;
   presets?: JobMaterial[];
+  colors?: string[];
   sheetsOnly?: boolean;
   job: Job;
   view: JobView;
@@ -229,6 +233,32 @@ export function JobPanel({
                   }}
                 />
               </label>
+              {colors && (
+                <div className="field">
+                  <span>Sheet color</span>
+                  <GlassColor label={`Sheet color ${s.name}`} value={s.glassColor} colors={colors}
+                    onChange={glassColor => onChange({
+                      ...job,
+                      sheets: job.sheets.map(a => a.id === s.id ? { ...a, glassColor } : a),
+                    })} />
+                </div>
+              )}
+              {(colors || job.independentSheetSizes) && (
+                <div className="field-grid">
+                  {(["width", "height"] as const).map(key => (
+                    <label className="field" key={key}>
+                      <span>{key === "width" ? "Width" : "Height"} · {units.unit}</span>
+                      <LengthInput aria-label={`${s.name} ${key}`} min={1} max={MAX_BED_DIMENSION_MM}
+                        value={s.stock[key]}
+                        onChange={value => onChange({
+                          ...job, independentSheetSizes: true,
+                          sheets: job.sheets.map(a => a.id === s.id
+                            ? { ...a, stock: { ...a.stock, [key]: value } } : a),
+                        })} />
+                    </label>
+                  ))}
+                </div>
+              )}
               <div className="button-row">
                 {!renderPreview && (
                   <button onClick={() => onOpen({ kind: "sheet", id: s.id })}>
@@ -260,6 +290,7 @@ export function JobPanel({
                 ...job.sheets,
                 {
                   ...structuredClone(active),
+                  glassColor: undefined,
                   id: id(),
                   name: `Sheet ${job.sheets.length + 1}`,
                   placements: [],
@@ -287,8 +318,10 @@ export function JobPanel({
             </button>
           )}
         <p className="micro">
-          Removing a sheet returns its copies to the unplaced quantity. Sheet
-          settings apply to the whole job.
+          Removing a sheet returns its copies to the unplaced quantity.
+          {colors || job.independentSheetSizes
+            ? " Changing the job dimensions resizes all sheets."
+            : " Sheet settings apply to the whole job."}
         </p>
       </section>
     </>

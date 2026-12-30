@@ -2,6 +2,7 @@ import { MCP_SERVER_INSTRUCTIONS } from "../core/mcp-instructions";
 import { registerWorkbenchTools } from "./workbench-tools";
 import { workOriginPoint, toWorkPoint } from "../core/work-origin";
 import { applyNewJobDefaults } from "../core/setting-defaults";
+import { bedDimensionSchema } from "../core/machine-settings";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -195,8 +196,8 @@ server.tool(
   {
     file: fileSchema,
     shape: z.enum(["rectangle", "circle"]),
-    width: z.number().positive().max(460),
-    height: z.number().positive().max(305),
+    width: bedDimensionSchema,
+    height: bedDimensionSchema,
     x: z.number().nonnegative(),
     y: z.number().nonnegative(),
   },

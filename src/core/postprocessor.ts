@@ -1,5 +1,5 @@
 import type { Contour, Point, Project } from "./model";
-import { effectivePierceDiameter } from "./model";
+import { contourCutMode, effectivePierceDiameter } from "./model";
 import {
   plan,
   distance,
@@ -114,10 +114,15 @@ export function planForPosting(
         s,
       ),
   );
-  const design = project.parts.map((p) =>
-    transformed(p).flatMap((c) =>
+  const partIndexes = new Map(project.parts.map((p, index) => [p.id, index]));
+  const source = project.parts.map(transformed);
+  const design = project.parts.map((p, index) =>
+    source[index].flatMap((c) =>
       offset(c, c.closed ? (p.stockToLeave ?? 0) * (c.hole ? -1 : 1) : 0),
     ),
+  );
+  const retainedPaths = design.map((contours) =>
+    contours.filter((c) => c.closed).map((c) => c.points),
   );
   const designBounds = design.map((contours) =>
     bounds(contours.flatMap((c) => c.points)),
@@ -129,23 +134,23 @@ export function planForPosting(
     const contourOperations: CutOperation[] = [];
     const contourPierces: Plan["pierces"] = [];
     let groupEnd: Point | undefined;
-    const own = project.parts.find((p) => p.id === partId)!;
+    const index = partIndexes.get(partId)!;
+    const own = project.parts[index];
+    // The base plan begins with a rapid and, for compensated paths, a lead.
+    const hasLead =
+      !cp.pierceOnly &&
+      contourCutMode(own, contour) !== "centerline" &&
+      process.lead > 0;
+    const lead = hasLead ? process.lead : 0;
     const centerAllowed =
+      hasLead &&
       !cp.moves.some((m) => m.kind === "tab") &&
-      !transformed(own).some(
+      !source[index].some(
         (other, i) =>
           i !== cp.contourIndex &&
           other.closed &&
           pointInPaths([contour.points], other.points[0]),
       );
-    // The base plan begins with a rapid and, for compensated paths, a lead.
-    const hasLead =
-      !cp.pierceOnly &&
-      project.parts.find((p) => p.id === partId) &&
-      (contour.cut ?? project.parts.find((p) => p.id === partId)!.cut) !==
-        "centerline" &&
-      process.lead > 0;
-    const lead = hasLead ? process.lead : 0;
     let segments = cp.moves.slice(hasLead ? 2 : 1);
     if (cp.pierceOnly) {
       const center = cp.moves[0].to;
@@ -190,7 +195,7 @@ export function planForPosting(
       points: movePathStart(contour.points, p),
     });
     const leadPath = (p: Point, exit: boolean, requested = lead) => {
-      if (cp.pierceOnly) return [p];
+      if (!requested || cp.pierceOnly) return [p];
       const draw = (length: number) =>
         process.leadStyle === "straight"
           ? exit
@@ -198,9 +203,7 @@ export function planForPosting(
             : [leadInStart(at(p), length, centerAllowed), p]
           : curvedLead(at(p), length, exit, centerAllowed);
       if (centerAllowed) return draw(requested);
-      const retained = design[project.parts.findIndex((p) => p.id === partId)]
-        .filter((c) => c.closed)
-        .map((c) => c.points);
+      const retained = retainedPaths[index];
       for (let i = 0; i < 16; i++) {
         const path = draw(requested * 0.5 ** i),
           pierce = exit ? path.at(-1)! : path[0];
@@ -334,7 +337,7 @@ export function planForPosting(
       if (
         leads.some((line) =>
           design.some(
-            (paths, i) =>
+            (_, i) =>
               project.parts[i].id !== partId &&
               Math.max(line.from.x, line.to.x) >= designBounds[i].x &&
               Math.min(line.from.x, line.to.x) <=
@@ -342,12 +345,7 @@ export function planForPosting(
               Math.max(line.from.y, line.to.y) >= designBounds[i].y &&
               Math.min(line.from.y, line.to.y) <=
                 designBounds[i].y + designBounds[i].height &&
-              crossesRegion(
-                line.from,
-                line.to,
-                paths.filter((c) => c.closed).map((c) => c.points),
-                true,
-              ),
+              crossesRegion(line.from, line.to, retainedPaths[i], true),
           ),
         )
       )
@@ -363,10 +361,7 @@ export function planForPosting(
             p.x <= designBounds[i].x + designBounds[i].width + radius &&
             p.y >= designBounds[i].y - radius &&
             p.y <= designBounds[i].y + designBounds[i].height + radius &&
-            (pointInPaths(
-              contours.filter((c) => c.closed).map((c) => c.points),
-              p,
-            ) ||
+            (pointInPaths(retainedPaths[i], p) ||
               contours.some(
                 (c) =>
                   closestOnPath(c.points, c.closed, p).distance <
@@ -374,9 +369,11 @@ export function planForPosting(
               )),
         );
       const warning = footprint(start);
-      if (warning || footprint(exit))
+      if (cp.singleKerf)
+        issues.push(`${own.name}: thin slots use single-kerf centerlines. Cuts may be wider than drawn. Check remaining bridges.`);
+      else if (warning || footprint(exit))
         issues.push(
-          `${project.parts.find((p) => p.id === partId)?.name}: pierce or stop footprint may alter a finished cut profile. Increase lead length or move the entry.`,
+          `${own.name}: pierce or stop footprint may alter a finished cut profile. Increase lead length or move the entry.`,
         );
       if (
         !(centerAllowed && smallHolePierce(at(entry), lead)) &&
@@ -600,7 +597,7 @@ export function postJob(value: Job, sheetId?: string): PostedFile[] {
     const project = sheetProject(job, sheet.id),
       prepared = planForPosting(project);
     const blocking = prepared.issues.filter(
-      (s) => !/lead length reduced|pierce or stop footprint may alter/i.test(s),
+      (s) => !/lead length reduced|pierce or stop footprint may alter|thin slots use single-kerf/i.test(s),
     );
     if (!prepared.operations.length) blocking.push("No cuttable toolpaths.");
     for (const part of project.parts)

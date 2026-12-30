@@ -2,7 +2,7 @@ import type {Contour,Point} from './model';
 import type {ImportSettings} from './import-settings';
 
 function segmentDistance(p:Point,a:Point,b:Point){const dx=b.x-a.x,dy=b.y-a.y,d=dx*dx+dy*dy,t=d?Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/d)):0;return Math.hypot(p.x-a.x-t*dx,p.y-a.y-t*dy);}
-function simplifyOpen(points:Point[],tol:number){
+export function simplifyOpen(points:Point[],tol:number){
   if(points.length<3)return points;
   const keep=new Set([0,points.length-1]),stack=[[0,points.length-1]];
   while(stack.length){const [a,b]=stack.pop()!;let worst=tol,index=-1;for(let i=a+1;i<b;i++){const d=segmentDistance(points[i],points[a],points[b]);if(d>worst){worst=d;index=i;}}if(index>=0){keep.add(index);stack.push([a,index],[index,b]);}}

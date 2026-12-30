@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { useMemo, useRef, useState, type PointerEvent } from "react";
 import type { Part, Point, Project } from "../core/model";
 import { transformed } from "../core/geometry";
 import { contourProcess } from "../core/tab-defaults";
@@ -8,6 +8,7 @@ import {
   editableTabs,
   moveCutHandle,
   type CutDrag,
+  type ContourTabs,
 } from "../core/part-cut-handles";
 import { useDisplayUnits } from "./display-units";
 
@@ -17,7 +18,11 @@ export function PartCutHandles({
   preview,
   placing = false,
   pixelsPerMm,
+  selectedContour,
+  selectedTab,
+  tabsByContour,
   onSelect,
+  onDeleteTab,
   onChange,
 }: {
   part: Part;
@@ -25,23 +30,16 @@ export function PartCutHandles({
   preview: ReturnType<typeof planForPosting>;
   placing?: boolean;
   pixelsPerMm: number;
-  onSelect: (index: number) => void;
+  selectedContour: number;
+  selectedTab: number | null;
+  tabsByContour: ContourTabs[];
+  onSelect: (contourIndex: number, tabIndex?: number) => void;
+  onDeleteTab: (contourIndex: number, tabIndex: number) => void;
   onChange: (part: Part) => void;
 }) {
   const u = useDisplayUnits(),
     [draft, setDraft] = useState<Part | null>(null);
   const layer = useRef<SVGGElement>(null);
-  const [activeTab, setActiveTab] = useState<{
-    contourIndex: number;
-    tabIndex: number;
-  } | null>(null);
-  useEffect(() => {
-    const clear = (e: globalThis.PointerEvent) => {
-      if (!layer.current?.contains(e.target as Node)) setActiveTab(null);
-    };
-    window.addEventListener("pointerdown", clear, true);
-    return () => window.removeEventListener("pointerdown", clear, true);
-  }, []);
   const drag = useRef<{
     part: Part;
     handle: CutDrag;
@@ -52,16 +50,19 @@ export function PartCutHandles({
     pointerId: number;
   } | null>(null);
   const shown = draft ?? part;
+  const replannedDraft = drag.current?.handle.kind === "tab" ? null : draft;
   const planned = useMemo(() => {
     try {
-      return draft ? planForPosting({ ...project, parts: [draft] }) : preview;
+      return replannedDraft
+        ? planForPosting({ ...project, parts: [replannedDraft] })
+        : preview;
     } catch {
       return null;
     }
-  }, [draft, preview, project]);
+  }, [replannedDraft, preview, project]);
+  const contours = useMemo(() => transformed(part), [part]);
   if (!planned?.operations || !planned.contourPlans) return null;
-  const contours = transformed(shown),
-    size = 5 / Math.max(0.01, pixelsPerMm);
+  const size = 5 / Math.max(0.01, pixelsPerMm);
   const point = (e: PointerEvent) => {
     const svg = (e.currentTarget as SVGElement).ownerSVGElement!,
       matrix = svg.getScreenCTM();
@@ -78,9 +79,12 @@ export function PartCutHandles({
     if (e.button !== 0 || e.altKey) return;
     e.preventDefault();
     e.stopPropagation();
-    onSelect(handle.contourIndex);
+    onSelect(
+      handle.contourIndex,
+      handle.kind === "tab" ? handle.tabIndex : undefined,
+    );
     drag.current = {
-      part: structuredClone(part),
+      part,
       handle,
       start: { x: e.clientX, y: e.clientY },
       moved: false,
@@ -108,47 +112,30 @@ export function PartCutHandles({
       data-layer="part-cut-handles"
       pointerEvents={placing ? "none" : undefined}
       onFocus={(e) => {
-        const handle = (e.target as Element)
-          .closest("[data-tab-handle]")
-          ?.getAttribute("data-tab-handle");
-        if (handle) {
-          const [contourIndex, tabIndex] = handle.split("-").map(Number);
-          setActiveTab({ contourIndex, tabIndex });
-        } else if (e.target !== layer.current) setActiveTab(null);
-      }}
-      onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node))
-          setActiveTab(null);
+        const tab = (e.target as Element).getAttribute("data-tab-handle");
+        if (tab) {
+          const [ci, ti] = tab.split("-").map(Number);
+          onSelect(ci, ti);
+        } else {
+          const ci =
+            (e.target as Element).getAttribute("data-entry-handle") ??
+            (e.target as Element).getAttribute("data-lead-handle");
+          if (ci !== null) onSelect(Number(ci));
+        }
       }}
       onKeyDown={(e) => {
-        if ((e.key === "Delete" || e.key === "Backspace") && activeTab) {
+        if (e.key === "Delete" || e.key === "Backspace") {
           e.preventDefault();
           e.stopPropagation();
-          const { contourIndex, tabIndex } = activeTab;
-          if (tabIndex < 0) return;
-          const tabs = editableTabs(shown, contourIndex, planned);
-          if (!tabs[tabIndex]) return;
-          const d = drag.current;
-          if (d?.target.hasPointerCapture(d.pointerId))
-            d.target.releasePointerCapture(d.pointerId);
+          const handle = (e.target as Element).getAttribute("data-tab-handle");
+          if (!handle || e.repeat) return;
+          if (drag.current?.target.hasPointerCapture(drag.current.pointerId))
+            drag.current.target.releasePointerCapture(drag.current.pointerId);
           drag.current = null;
           setDraft(null);
-          onChange({
-            ...shown,
-            contours: shown.contours.map((c, i) =>
-              i === contourIndex
-                ? {
-                    ...c,
-                    tabMode: "manual",
-                    tabs: tabs.filter((_, i) => i !== tabIndex),
-                  }
-                : c,
-            ),
-          });
-          // Keep keyboard focus in the tab layer after removal. A held Delete
-          // must not fall through to the part when the removed handle unmounts.
-          setActiveTab({ contourIndex, tabIndex: -1 });
           layer.current?.focus();
+          const [ci, ti] = handle.split("-").map(Number);
+          onDeleteTab(ci, ti);
           return;
         }
         if (e.key === "Escape" && drag.current) {
@@ -171,7 +158,13 @@ export function PartCutHandles({
         )
           return;
         d.moved = true;
-        d.draft = moveCutHandle(d.part, d.handle, point(e), project);
+        d.draft = moveCutHandle(
+          d.part,
+          d.handle,
+          point(e),
+          project,
+          contours[d.handle.contourIndex].points,
+        );
         setDraft(d.draft);
       }}
       onPointerUp={(e) => finish(e)}
@@ -179,7 +172,12 @@ export function PartCutHandles({
     >
       {contours.flatMap((c, ci) => {
         if (!c.closed) return [];
-        const tabs = editableTabs(shown, ci, planned),
+        const tabs =
+            shown.contours[ci].tabMode === "manual"
+              ? (shown.contours[ci].tabs ?? [])
+              : replannedDraft
+                ? editableTabs(shown, ci, planned, c.points)
+                : tabsByContour[ci],
           op = planned.operations.find(
             (op) => op.partId === part.id && op.contourIndex === ci,
           );
@@ -189,9 +187,7 @@ export function PartCutHandles({
         const entry = pointOnPath(c.points, true, fraction);
         const supportsLead =
           (shown.contours[ci].cut ?? shown.cut) !== "centerline";
-        const lead = supportsLead
-          ? contourProcess(project, shown, c).lead
-          : 0;
+        const lead = supportsLead ? contourProcess(project, shown, c).lead : 0;
         const leadAt = op?.start ?? entry,
           dx = leadAt.x - entry.x,
           dy = leadAt.y - entry.y;
@@ -200,10 +196,12 @@ export function PartCutHandles({
             x: distance ? dx / distance : 1,
             y: distance ? dy / distance : 0,
           };
-        const crowded = tabs.some((t) => {
-          const at = pointOnPath(c.points, true, t.position);
-          return Math.hypot(at.x - entry.x, at.y - entry.y) < 3 * size;
-        });
+        const tabPoints = tabs.map((t) =>
+          pointOnPath(c.points, true, t.position),
+        );
+        const crowded = tabPoints.some(
+          (at) => Math.hypot(at.x - entry.x, at.y - entry.y) < 3 * size,
+        );
         const entryOffset =
           drag.current?.handle.kind === "entry" &&
           drag.current.handle.contourIndex === ci
@@ -227,28 +225,45 @@ export function PartCutHandles({
         return [
           <g key={`contour-${ci}`}>
             {tabs.map((t, ti) => {
-              const at = pointOnPath(c.points, true, t.position);
+              const at = tabPoints[ti];
+              const selected = selectedContour === ci && selectedTab === ti;
               return (
                 <g key={`tab-${ti}`}>
+                  {selected && (
+                    <g pointerEvents="none">
+                      <circle
+                        cx={at.x}
+                        cy={at.y}
+                        r={size * 1.65}
+                        fill="none"
+                        stroke="#ffdf86"
+                        strokeWidth={2 / pixelsPerMm}
+                      />
+                      <text
+                        x={at.x + size * 2}
+                        y={at.y - size * 1.5}
+                        fontSize={size * 2.4}
+                        fontWeight={600}
+                        fill="#ffdf86"
+                        stroke="#152025"
+                        strokeWidth={size * 0.6}
+                        paintOrder="stroke"
+                      >
+                        Tab {ti + 1}
+                      </text>
+                    </g>
+                  )}
                   <circle
                     role="button"
                     tabIndex={0}
                     aria-label={`Drag tab ${ti + 1} contour ${ci + 1}`}
-                    aria-pressed={
-                      activeTab?.contourIndex === ci &&
-                      activeTab.tabIndex === ti
-                    }
+                    aria-pressed={selected}
                     data-tab-handle={`${ci}-${ti}`}
                     cx={at.x}
                     cy={at.y}
                     r={size}
                     fill="#f5ce6c"
-                    stroke={
-                      activeTab?.contourIndex === ci &&
-                      activeTab.tabIndex === ti
-                        ? "#fff"
-                        : "#18232a"
-                    }
+                    stroke={selected ? "#fff" : "#18232a"}
                     strokeWidth={1 / pixelsPerMm}
                     style={{ cursor: "grab", touchAction: "none" }}
                     onPointerDown={(e) =>
@@ -260,7 +275,9 @@ export function PartCutHandles({
                       })
                     }
                   >
-                    <title>Drag tab · {u.length(t.width)}</title>
+                    <title>
+                      Tab {ti + 1} · {u.length(t.width)} wide · Drag to move
+                    </title>
                   </circle>
                 </g>
               );

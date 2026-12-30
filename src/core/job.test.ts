@@ -4,8 +4,11 @@ import {
   newJob,
   readJob,
   sheetProject,
+  previewSheetProject,
+  editContourSettings,
   viewProject,
   jobSchema,
+  parseJobEdit,
   placedCount,
 } from "./job";
 import {
@@ -26,6 +29,64 @@ import {
 } from "./nesting";
 
 describe("job hierarchy and migration", () => {
+  it("shares nested copies in the preview and updates their tabs without rebuilding placements", () => {
+    const job = newJob();
+    const part = { ...makePart("Test plate", [rectangle(15, 10)]), materialId: job.materials[0].id, quantity: 100 };
+    job.parts = [part];
+    const sheet = job.sheets[0];
+    sheet.placements = Array.from({ length: 100 }, (_, i) => ({
+      partId: part.id, id: String(i), x: 10 + (i % 10) * 30, y: 10 + Math.floor(i / 10) * 20,
+      scale: 1, rotation: 0,
+    }));
+    const source = viewProject(job, { kind: "part", id: part.id }).parts[0];
+    const change = (width: number) => editContourSettings(job, source, {
+      ...source, contours: [{ ...source.contours[0], tabMode: "manual", tabs: [{ position: 0.2, width }] }],
+    });
+    expect(() => change(-1)).toThrow();
+    const edited = change(0.7);
+    expect(edited.sheets).toBe(job.sheets);
+    expect(edited.parts[0].contours[0].points).toBe(part.contours[0].points);
+    expect(part.contours[0].tabs).toBeUndefined();
+    const preview = previewSheetProject(edited, sheet.id);
+    expect(preview.parts[0].contours).toBe(preview.parts[99].contours);
+    expect(preview.parts[99].contours[0].tabs?.[0].width).toBe(0.7);
+    expect(preview).toEqual(sheetProject(edited, sheet.id));
+  });
+  it("reuses unchanged geometry in edits while validating changed geometry and placement quantities", () => {
+    const base = newJob();
+    const job = jobSchema.parse({
+      ...base,
+      parts: [
+        {
+          ...makePart("Plate", [rectangle()]),
+          materialId: base.materials[0].id,
+          quantity: 2,
+        },
+      ],
+    });
+    const placed = placeDefinition(job, job.parts[0].id, job.sheets[0].id);
+    const [part] = placed.parts;
+    const draft = { ...placed, parts: [{ ...part, quantity: 3 }] };
+    const edited = parseJobEdit(placed, draft);
+    expect(JSON.stringify(edited)).toBe(JSON.stringify(jobSchema.parse(draft)));
+    expect(edited.parts[0].contours).toBe(part.contours);
+    expect(() =>
+      parseJobEdit(placed, { ...placed, parts: [{ ...part, quantity: 0 }] }),
+    ).toThrow(/Placed copies exceed/i);
+    const invalid = {
+      ...part.contours[0],
+      points: [
+        { x: 0, y: Infinity },
+        { x: 2, y: 2 },
+      ],
+    };
+    expect(() =>
+      parseJobEdit(placed, {
+        ...placed,
+        parts: [{ ...part, contours: [invalid] }],
+      }),
+    ).toThrow();
+  });
   it("honors explicit part process overrides in part and sheet plans while retaining machine kerf and abrasive rates", () => {
     let job = newJob("desktop");
     job.machineSettings = { kerf: 0.8, abrasive: 160, width: 460, height: 305 };

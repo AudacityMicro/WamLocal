@@ -1,4 +1,8 @@
-import { machineSettingsSchema } from "./machine-settings";
+import {
+  bedDimensionSchema,
+  DEFAULT_BED_SIZE,
+  machineSettingsSchema,
+} from "./machine-settings";
 import { z } from "zod";
 import { DEFAULT_MIN_HOLE_AREA_MM2, defaultTabWidth } from "./tab-defaults";
 import { MATERIAL_FAMILIES } from "./material-hierarchy";
@@ -10,6 +14,8 @@ const tabDimensions = {
   count: z.number().int().min(0).max(20),
 };
 export const contourRuleSchema = z.object({
+  pierceOnlyExtra: z.number().nonnegative().max(60),
+  thinSlots: z.boolean(),
   ...tabDimensions,
   maxPartArea: maxTabAreaSchema.nullable(),
   lead: leadLengthSchema,
@@ -104,7 +110,9 @@ export const materialSchema = z.object({
   leadInOverlap: z.number().nonnegative().max(30).optional(),
   leadOutOverlap: z.number().nonnegative().max(30).optional(),
 });
+export const glassColorSchema = z.string().regex(/^#[0-9a-f]{6}$/i);
 export const partSchema = z.object({
+  glassColor: glassColorSchema.optional(),
   cutPriority: cutPrioritySchema.optional(),
   stepSource: z
     .object({
@@ -179,8 +187,8 @@ export const projectSchema = z
     cutOrder: cutOrderSchema.optional(),
     cutPicks: cutPicksSchema.optional(),
     stock: z.object({
-      width: z.number().positive().max(460),
-      height: z.number().positive().max(305),
+      width: bedDimensionSchema,
+      height: bedDimensionSchema,
       margin: z.number().nonnegative().max(100),
       spacing: z.number().nonnegative().max(100),
       outline: z.array(pointSchema).min(3).max(20000).optional(),
@@ -197,11 +205,14 @@ export type Point = z.infer<typeof pointSchema>;
 export type Contour = z.infer<typeof contourSchema>;
 export type Part = z.infer<typeof partSchema>;
 export type Project = z.infer<typeof projectSchema>;
+export function contourCutMode(part: Part, contour: Contour): Part["cut"] {
+  return contour.closed ? contour.cut ?? part.cut : "centerline";
+}
 export const newProject = (): Project => ({
   version: 1,
   name: "Untitled cut job",
   machine: "desktop",
-  stock: { width: 460, height: 305, margin: 8, spacing: 4 },
+  stock: { ...DEFAULT_BED_SIZE, margin: 8, spacing: 4 },
   material: {
     name: "Custom material · example parameters",
     thickness: 3,

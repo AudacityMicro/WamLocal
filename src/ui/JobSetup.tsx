@@ -1,23 +1,26 @@
+import { GlassColor } from "./GlassColor";
 import { NumericInput } from "./NumericInput";
 import { PartThumbnail } from "./PartThumbnail";
 import { JobSettings } from "./JobSettings";
-import { Pencil, Trash2, Upload } from "lucide-react";
+import { Pencil, Scissors, Trash2, Upload } from "lucide-react";
+import { splitParts } from "../core/split-parts";
 import { JobPanel } from "./JobPanel";
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import {
-  placedCount,
+  placementCounts,
   type Job,
   type JobView,
   type JobMaterial,
   type MaterialLibrary,
 } from "../core/job";
-import { setPartQuantity } from "../core/job-ops";
+import { updatePartQuantity } from "../core/job-ops";
 import { cutOrderSchema, DEFAULT_CUT_PRIORITY } from "../core/model";
 import { SettingsScope } from "./SettingDefaults";
 
 export function JobSetup({
   job,
   library,
+  colors,
   onChange,
   onOpen,
   onUpload,
@@ -31,16 +34,22 @@ export function JobSetup({
   nestingPanel,
   nestingBusy = false,
   onMaterialEdit,
+  onMessage,
 }: {
+  onMessage: (message: string) => void;
   onMaterialEdit?: (mode: "new" | "edit", material: JobMaterial) => void;
   activeSheetId?: string;
-  renderSheetPreview?: (sheet: Job["sheets"][number]) => ReactNode;
+  renderSheetPreview?: (
+    sheet: Job["sheets"][number],
+    counts: ReadonlyMap<string, number>,
+  ) => ReactNode;
   onClearSelection?: () => void;
   onSelectSheet?: (id: string) => void;
   nestingPanel?: ReactNode;
   nestingBusy?: boolean;
   job: Job;
   library: MaterialLibrary;
+  colors?: string[];
   onChange: (job: Job) => void;
   onOpen: (view: JobView) => void;
   onUpload: () => void;
@@ -51,12 +60,14 @@ export function JobSetup({
   const [selected, select] = useState<string>();
   const cutOrder = job.cutOrder ?? "smallest";
   const part = job.parts.find((p) => p.id === selected) ?? job.parts[0];
-  const materials = [
-    ...job.materials,
-    ...library.materials.filter(
-      (m) => !job.materials.some((a) => a.id === m.id),
-    ),
-  ];
+  const counts = useMemo(() => placementCounts(job.sheets), [job.sheets]);
+  const materials = useMemo(() => {
+    const ids = new Set(job.materials.map((m) => m.id));
+    return [
+      ...job.materials,
+      ...library.materials.filter((m) => !ids.has(m.id)),
+    ];
+  }, [job.materials, library.materials]);
   const removePart = (id: string) =>
     onChange({
       ...job,
@@ -91,9 +102,10 @@ export function JobSetup({
               {job.parts.length} parts · {job.sheets.length} sheets
             </span>
           </div>
-          <div className="setup-table">
+          <div className={colors ? "setup-table glass-mode" : "setup-table"}>
             <div className="setup-row setup-labels">
               <span>Part</span>
+              {colors && <span>Color</span>}
               <span>Quantity</span>
               <span>Actions</span>
               <span>Placed</span>
@@ -107,9 +119,16 @@ export function JobSetup({
                   className="part-name-button"
                   onClick={() => select(p.id)}
                 >
-                  <PartThumbnail contours={p.contours} />
+                  <PartThumbnail contours={p.contours} color={colors && p.glassColor} />
                   <span>{p.name}</span>
                 </button>
+                {colors && (
+                  <GlassColor label={`Part color ${p.name}`} value={p.glassColor} colors={colors}
+                    onChange={glassColor => onChange({
+                      ...job,
+                      parts: job.parts.map(a => a.id === p.id ? { ...a, glassColor } : a),
+                    })} />
+                )}
                 <NumericInput
                   aria-label={`Quantity ${p.name}`}
                   integer
@@ -121,10 +140,29 @@ export function JobSetup({
                   onChange={(e) => {
                     const n = e;
                     if (Number.isInteger(n) && n >= 0 && n <= 2000)
-                      onChange(setPartQuantity(job, p.id, n));
+                      onChange(updatePartQuantity(job, p.id, n));
                   }}
                 />
                 <div className="row-part-actions">
+                  {!p.stepSource && p.contours.filter(c => !c.hole).length > 1 && (
+                    <button
+                      title="Split into parts · Keep holes with their outlines"
+                      aria-label={`Split into parts ${p.name}`}
+                      disabled={nestingBusy}
+                      onClick={() => {
+                        try {
+                          const next = splitParts(job, p);
+                          onChange(next);
+                          select(next.parts[job.parts.indexOf(p)].id);
+                          onMessage(`Split ${p.name} into ${next.parts.length - job.parts.length + 1} parts. Ctrl+Z to undo.`);
+                        } catch (error) {
+                          onMessage((error as Error).message);
+                        }
+                      }}
+                    >
+                      <Scissors size={15} /> Split
+                    </button>
+                  )}
                   <button
                     title="Edit part"
                     aria-label={`Edit part ${p.name}`}
@@ -141,7 +179,7 @@ export function JobSetup({
                   </button>
                 </div>
                 <span>
-                  {placedCount(job, p.id)} / {p.quantity}
+                  {counts.get(p.id) ?? 0} / {p.quantity}
                 </span>
               </div>
             ))}
@@ -254,8 +292,11 @@ export function JobSetup({
       )}
       <div className="job-sheets">
         <JobPanel
+          colors={colors}
           sheetsOnly
-          renderPreview={renderSheetPreview}
+          renderPreview={
+            renderSheetPreview && ((sheet) => renderSheetPreview(sheet, counts))
+          }
           onSelectSheet={onSelectSheet}
           job={job}
           view={{ kind: "sheet", id: activeSheetId ?? job.sheets[0].id }}

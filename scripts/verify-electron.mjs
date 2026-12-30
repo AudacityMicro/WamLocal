@@ -1,7 +1,7 @@
 import { _electron as electron } from "@playwright/test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { mkdtemp, rm, access } from "node:fs/promises";
+import { mkdtemp, rm, access, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import assert from "node:assert/strict";
@@ -51,12 +51,46 @@ try {
       name: "offline.svg",
       mimeType: "image/svg+xml",
       buffer: Buffer.from(
-        '<svg xmlns="http://www.w3.org/2000/svg" width="30mm" height="20mm" viewBox="0 0 30 20"><rect width="30" height="20"/></svg>',
+        '<svg xmlns="http://www.w3.org/2000/svg" width="30mm" height="20mm" viewBox="0 0 30 20"><path d="M0 0H30V20H0Z M6 5H20V5.7H13.35V15H12.65V5.7H6Z"/></svg>',
       ),
     });
   await page.getByRole("status").waitFor();
   console.log("Electron SVG:", await page.getByRole("status").innerText());
   assert.equal(await page.getByRole("button", {name:"offline.svg",exact:true}).count(), 1);
+  // The T-shaped slot exercises the triangulation library in the packaged
+  // main process as well as in the renderer.
+  const postedPath = path.join(root, "slot.gcode");
+  await app.evaluate(({ dialog }, filePath) => {
+    const original = dialog.showSaveDialog.bind(dialog);
+    dialog.showSaveDialog = async (...args) => {
+      if (args.at(-1).title !== "Post sheet") return original(...args);
+      dialog.showSaveDialog = original;
+      return { canceled: false, filePath };
+    };
+  }, postedPath);
+  await page.getByRole("button", {name:"Add part to Sheet 1", exact:true}).click();
+  await page.getByRole("button", {name:"Post sheet Sheet 1", exact:true}).click();
+  const report = page.getByRole("dialog");
+  assert.match(await report.innerText(), /Posted 1 sheet/i);
+  assert.match(await report.innerText(), /single-kerf centerlines/i);
+  assert.match(await readFile(postedPath,"utf8"), /^G1 X/m);
+  await report.getByRole("button", {name:"Close"}).click();
+  await page.keyboard.press("Control+z");
+  const toggleGlass = () => app.evaluate(({ Menu }) =>
+    Menu.getApplicationMenu().getMenuItemById("stained-glass").click());
+  const partColor = page.getByRole("button", { name: "Part color offline.svg" });
+  assert.equal(await partColor.count(), 0);
+  await toggleGlass();
+  await partColor.click();
+  await page.getByRole("button", { name: "#bf3644" }).click();
+  await page.locator('.part-thumbnail path[fill="#bf3644"]').waitFor();
+  await page.getByRole("button", { name: "Sheet color Sheet 1" }).click();
+  await page.getByLabel("Hex color").fill("#4488aa");
+  await page.getByRole("dialog").getByRole("button", {name:"Apply"}).click();
+  await page.locator('[data-layer="stock"][fill="#4488aa"]').waitFor();
+  await toggleGlass();
+  await partColor.waitFor({state:"detached"});
+  assert.equal(await page.locator('.part-thumbnail path[fill="#bf3644"]').count(), 0);
   await page.context().setOffline(false);
   await verifyWorkbench(page);
   assert.equal(

@@ -6,6 +6,31 @@ export async function verifyWorkbench(page) {
   page.setDefaultTimeout(15000);
   page.on('dialog', dialog => dialog.accept());
   await page.getByRole('button',{name:'Jobs',exact:true}).click();
+  const parts = page.locator('.setup-row .part-name-button');
+  const initialParts = await parts.count();
+  await page.locator('input[type=file][multiple]').setInputFiles({
+    name:'kit.svg', mimeType:'image/svg+xml',
+    buffer:Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="80mm" height="30mm" viewBox="0 0 80 30"><path d="M0 0H30V30H0Z M8 8H12V12H8Z M40 0H70V30H40Z"/></svg>'),
+  });
+  const editKit = page.getByRole('button',{name:'Edit part kit.svg',exact:true});
+  await editKit.waitFor();
+  const outline = () => page.locator('.setup-row').filter({has:editKit}).locator('.part-thumbnail path').first().getAttribute('d');
+  const original = await outline();
+  await editKit.click();
+  await page.getByRole('button',{name:'Left / right',exact:true}).click();
+  await page.getByRole('button',{name:'Top / bottom',exact:true}).click();
+  await page.getByRole('button',{name:'Done editing'}).click();
+  assert.notEqual(await outline(),original);
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Control+z');
+  assert.equal(await outline(),original);
+  await page.getByRole('button',{name:'Split into parts kit.svg'}).click();
+  await page.getByRole('button',{name:'Edit part kit · 2',exact:true}).waitFor();
+  assert.equal(await parts.count(),initialParts + 2);
+  await page.keyboard.press('Control+z');
+  await page.getByRole('button',{name:'Split into parts kit.svg'}).waitFor();
+  assert.equal(await parts.count(),initialParts + 1);
+  await page.getByRole('button',{name:'Delete part kit.svg',exact:true}).click();
   await page.getByRole('button',{name:'New part',exact:true}).click();
   await page.getByRole('button',{name:'Rectangle',exact:true}).click();
   await page.getByRole('tab',{name:'Cuts & tabs',exact:true}).click();
@@ -14,6 +39,30 @@ export async function verifyWorkbench(page) {
     return { x: p.x, y: p.y };
   });
   await page.mouse.click(edge.x, edge.y);
+  const tabs = page.getByRole('region', {name:'Part tabs'});
+  const handles = page.locator('[data-tab-handle]');
+  const initial = await handles.count();
+  assert.ok(initial > 0);
+  await handles.first().click();
+  await tabs.getByRole('spinbutton', {name:'Tab 1 width'}).fill('0.7');
+  await tabs.getByRole('spinbutton', {name:'Tab 1 location'}).fill('37');
+  await tabs.getByRole('spinbutton', {name:'Tab 1 location'}).press('Enter');
+  assert.equal(await handles.count(), initial);
+  assert.equal(await tabs.getByRole('combobox').inputValue(), 'manual');
+  await tabs.getByRole('combobox').selectOption('auto');
+  await tabs.getByRole('button', {name:'Add tab', exact:true}).click();
+  await page.mouse.click(edge.x, edge.y);
+  await page.keyboard.press('Escape');
+  assert.equal(await handles.count(), initial + 1);
+  assert.equal(await handles.last().getAttribute('aria-pressed'), 'true');
+  await tabs.getByRole('button', {name:`Delete tab ${initial + 1}`, exact:true}).click();
+  assert.equal(await handles.count(), initial);
+  await page.keyboard.press('Control+z');
+  assert.equal(await handles.count(), initial + 1);
+  await tabs.getByRole('button', {name:'Tab 1', exact:true}).click();
+  assert.equal(await handles.first().getAttribute('aria-pressed'), 'true');
+  await page.keyboard.press('Backspace');
+  assert.equal(await handles.count(), initial);
   await page.getByRole('spinbutton',{name:'Contour lead-in length',exact:true}).fill('3.5');
   await page.getByRole('button',{name:'Done editing',exact:true}).click();
   // Native OS file dialogs are covered separately; feed the same job into the

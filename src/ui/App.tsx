@@ -12,6 +12,8 @@ import { saveJobMaterialProfiles } from "../core/job-material-actions";
 import { McpPage } from "./McpPage";
 import { JobActions } from "./JobActions";
 import { PartCutHandles } from "./PartCutHandles";
+import { PartTabEditor } from "./PartTabEditor";
+import { editableTabs } from "../core/part-cut-handles";
 import { contourCutDefaults } from "../core/tab-defaults";
 import { NumericInput } from "./NumericInput";
 import { SettingDefaultsProvider, SettingsScope } from "./SettingDefaults";
@@ -21,6 +23,7 @@ import {
   materialTabDefaults,
   newPartDefaults,
 } from "../core/setting-defaults";
+import { pathRuns } from "./preview-paths";
 import { SheetPreview } from "./SheetPreview";
 import { postJob, planForPosting as plan } from "../core/postprocessor";
 import { PostReport, type PostReportData } from "./PostReport";
@@ -37,6 +40,7 @@ import { NestingSettings } from "./NestingSettings";
 import { NestingResults, type NestingComparison } from "./NestingResults";
 import { NestingProgressPanel } from "./NestingProgressPanel";
 import type { NestingProgress } from "../core/job-nesting";
+import { glassMismatch, glassNestingJob } from "../core/glass-nesting";
 import { MachineSettingsEditor } from "./MachineSettingsEditor";
 import {
   defaultMachineSettings,
@@ -50,7 +54,7 @@ import {
 } from "./display-units";
 import { PresetSelector } from "./PresetSelector";
 import { workOriginPoint, originLabel } from "../core/work-origin";
-import { useState, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useState, useEffect, useMemo, useRef, useLayoutEffect, type ReactNode } from "react";
 import {
   MousePointer2,
   PenTool,
@@ -82,6 +86,8 @@ import {
   AlertTriangle,
   Briefcase,
   Database,
+  FlipHorizontal2,
+  FlipVertical2,
 } from "lucide-react";
 import {
   makePart,
@@ -107,6 +113,7 @@ type Mode =
   | "mcp"
   | "machine";
 import { JobSetup } from "./JobSetup";
+import { GlassColor, jobColors } from "./GlassColor";
 import { JobPanel } from "./JobPanel";
 import { MaterialsDatabase } from "./MaterialsDatabase";
 import { StepFaceSelector } from "./StepFaceSelector";
@@ -116,7 +123,10 @@ import {
   readJob,
   newJob,
   viewProject,
+  previewSheetProject,
+  editContourSettings,
   jobSchema,
+  parseJobEdit,
   materialLibrarySchema,
   placedCount,
   type Job,
@@ -126,6 +136,7 @@ import {
 } from "../core/job";
 import {
   editView,
+  mirrorPart,
   changeJobMachine,
   applyJobMaterial,
   newDefinition,
@@ -269,7 +280,7 @@ export default function App() {
     ? view
     : { kind: "sheet", id: job.sheets[0].id };
   const project = useMemo(
-    () => viewProject(job, activeView),
+    () => activeView.kind === "sheet" ? previewSheetProject(job, activeView.id) : viewProject(job, activeView),
     [job, activeView.kind, activeView.id],
   );
   const activeSheet =
@@ -296,20 +307,20 @@ export default function App() {
       return initialMaterialLibrary();
     }
   });
-  const u = unitFormat(library.displayUnits ?? "mm");
+  const u = useMemo(() => unitFormat(library.displayUnits ?? "mm"), [library.displayUnits]);
   const libraryRef = useRef(library);
   libraryRef.current = library;
   useEffect(() => {
     if (job.nameMode === "auto" && job.nameUnits !== u.unit)
-      setJob((previous) => jobSchema.parse({ ...previous, nameUnits: u.unit }));
+      setJob((previous) => parseJobEdit(previous, { ...previous, nameUnits: u.unit }));
   }, [job.nameMode, job.nameUnits, u.unit]);
   const showFileLabels = library.showFileLabels ?? true;
-  const workOrigin = activeSheet
-    ? workOriginPoint(activeSheet, project.parts)
-    : { x: 0, y: 0 };
-  useEffect(() => {
-    window.jobFiles?.updateViewPreferences({ units: u.unit, showFileLabels });
-  }, [u.unit, showFileLabels]);
+  const stainedGlass = library.stainedGlass ?? false;
+  const colors = useMemo(() => stainedGlass ? jobColors(job) : [], [stainedGlass, job.parts, job.sheets]);
+  const workOrigin = useMemo(
+    () => activeSheet ? workOriginPoint(activeSheet, project.parts) : { x: 0, y: 0 },
+    [activeSheet, project.parts],
+  );
   const [libraryReady, setLibraryReady] = useState(false);
   const [libraryLoadError, setLibraryLoadError] = useState("");
   const [libraryLoadAttempt, setLibraryLoadAttempt] = useState(0);
@@ -345,13 +356,19 @@ export default function App() {
     library.machines,
     library.defaultMachine,
   ]);
-  const [contourIndex, setContourIndex] = useState(-1);
+  const [cutSelection, setCutSelection] = useState<{ contour: number; tab: number | null }>({ contour: -1, tab: null });
+  function selectCut(contour: number, tab: number | null = null) {
+    setCutSelection({ contour, tab });
+  }
   const [partPanel, setPartPanel] = useState<"geometry" | "cuts" | "process">(
     "geometry",
   );
+  const contourIndex = cutSelection.contour < 0 && partPanel === "cuts" && definition?.contours.length === 1
+    ? 0 : cutSelection.contour;
   const partReturn = useRef<{
     mode: Mode;
     view: JobView;
+    scrollTop: number;
     zoom: number;
     pan: Point;
   } | null>(null);
@@ -398,6 +415,11 @@ export default function App() {
     [playing, setPlaying] = useState(false),
     [draft, setDraft] = useState<Point[]>([]),
     [dxfUnits, setDxfUnits] = useState<"mm" | "in">("mm");
+  const previewBed = mode === "part" ? BED : cuttingArea;
+  const rulerStep = Math.max(
+    50,
+    Math.ceil(Math.max(previewBed.width, previewBed.height) / 1000) * 50,
+  );
   useEffect(() => {
     const saved = library.settingDefaults?.["import.dxfUnits"];
     if (libraryReady && (saved === "mm" || saved === "in")) setDxfUnits(saved);
@@ -410,9 +432,7 @@ export default function App() {
   const [activeDocumentId, setActiveDocumentId] = useState(
     () => documents[0].id,
   );
-  const currentDocument = useRef<JobDocument>(
-    newJobDocument(activeDocumentId, job),
-  );
+  const currentDocument = useRef<JobDocument>(null!);
   currentDocument.current = {
     id: activeDocumentId,
     job,
@@ -433,9 +453,11 @@ export default function App() {
   };
   const liveDocuments = () =>
     documents.map((d) => (d.id === activeDocumentId ? captureDocument() : d));
-  const allDocumentsDirty =
-    dirty ||
-    documents.some((d) => d.id !== activeDocumentId && documentDirty(d));
+  const dirtyTabs = useMemo(
+    () => new Set(documents.filter((d) => d.id !== activeDocumentId && documentDirty(d)).map((d) => d.id)),
+    [documents, activeDocumentId],
+  );
+  const allDocumentsDirty = dirty || dirtyTabs.size > 0;
   const [controlsId, setControlsId] = useState<string | null>(null);
   const [pixelsPerMm, setPixelsPerMm] = useState(1);
   const lastPaste = useRef({ text: "", sequence: 0 });
@@ -491,6 +513,8 @@ export default function App() {
   );
   const showCutPreview =
     mode === "paths" || (mode === "part" && partPanel !== "geometry");
+  const needsPreview = showCutPreview ||
+    (detailsOpen && mode !== "job" && mode !== "library" && mode !== "mcp" && mode !== "machine");
   useEffect(() => {
     if (mode === "part" && !definition) {
       setMode("job");
@@ -503,6 +527,8 @@ export default function App() {
     }
   }, [mode, definition?.id]);
   const preview = useMemo(() => {
+    const empty: ReturnType<typeof plan> = { operations: [], contourPlans: [], moves: [], cutLength: 0, abrasiveGrams: 0, minutes: 0, issues: [], pierces: [] };
+    if (!needsPreview) return empty;
     try {
       const result = plan(project);
       if (
@@ -515,16 +541,35 @@ export default function App() {
         result.issues.push("Sheet position extends outside the WAZER bed.");
       return result;
     } catch (e) {
-      return {
-        moves: [],
-        cutLength: 0,
-        abrasiveGrams: 0,
-        minutes: 0,
-        issues: [String(e)],
-        pierces: [],
-      };
+      return { ...empty, issues: [String(e)] };
     }
-  }, [project, origin.x, origin.y]);
+  }, [needsPreview, project, origin.x, origin.y, cuttingArea.width, cuttingArea.height]);
+  const cutPart = definition && mode === "part" && partPanel === "cuts" ? project.parts[0] : undefined;
+  const tabsByContour = useMemo(() => cutPart
+    ? transformed(cutPart).map((c, i) => editableTabs(cutPart, i, preview, c.points))
+    : [], [cutPart, preview]);
+  const copyCount = useMemo(() => cutPart ? placedCount(job, cutPart.id) : 0, [job.sheets, cutPart?.id]);
+  const contourTabs = tabsByContour[contourIndex] ?? [];
+  const cutContour = cutPart?.contours[contourIndex];
+  function editPartContours(next: Part) {
+    if (!cutPart) return;
+    try {
+      commitJob(editContourSettings(job, cutPart, next));
+    } catch (error) {
+      notify((error as Error).message);
+    }
+  }
+  function changeCutContour(index: number, change: Partial<Part["contours"][number]>) {
+    if (!cutPart?.contours[index]) return;
+    editPartContours({ ...cutPart, contours: cutPart.contours.map((c, i) => i === index ? { ...c, ...change } : c) });
+  }
+  function deleteTab(ci: number, index: number | null) {
+    const tabs = tabsByContour[ci];
+    if (index === null || !tabs?.[index]) return;
+    changeCutContour(ci, { tabMode: "manual", tabs: tabs.filter((_, i) => i !== index) });
+    selectCut(ci);
+    setTool("select");
+  }
   const material = (
     key: keyof Project["material"],
     value: number | string | boolean,
@@ -569,6 +614,7 @@ export default function App() {
     window.jobFiles?.updateViewPreferences({
       units: u.unit,
       showFileLabels,
+      stainedGlass,
       canPostSheet:
         activeView.kind === "sheet" &&
         !!activeSheet?.placements.length &&
@@ -587,9 +633,17 @@ export default function App() {
     postingBusy,
     u.unit,
     showFileLabels,
+    stainedGlass,
   ]);
   async function post(sheetId?: string) {
     if (postingBusy || nestingBusy) return;
+    if (stainedGlass) {
+      for (const sheet of job.sheets) {
+        if (sheetId && sheet.id !== sheetId) continue;
+        const mismatch = glassMismatch(job, sheet);
+        if (mismatch) return notify(mismatch);
+      }
+    }
     setPostingBusy(true);
     try {
       const files = postJob(job, sheetId);
@@ -639,12 +693,14 @@ export default function App() {
   function setProject(next: Project) {
     setJob((previous) => editView(previous, activeView, next));
   }
+  function commitJob(next: Job) {
+    setHistory((h) => [...h.slice(-79), job]);
+    setFuture([]);
+    setJob(next);
+  }
   function editJob(next: Job) {
     try {
-      const valid = jobSchema.parse(next);
-      setHistory((h) => [...h.slice(-79), job]);
-      setFuture([]);
-      setJob(valid);
+      commitJob(parseJobEdit(job, next));
     } catch (e) {
       notify((e as Error).message);
     }
@@ -673,11 +729,21 @@ export default function App() {
       y: b.y + b.height / 2 - (BED.height + 44) / fit / 2 + 22,
     });
   }
+  useLayoutEffect(() => {
+    if (mode !== "job" || !partReturn.current) return;
+    const setup = document.querySelector(".job-setup");
+    if (setup) setup.scrollTop = partReturn.current.scrollTop;
+    partReturn.current = null;
+  }, [mode]);
   function openView(next: JobView) {
     if (next.kind === "part") {
-      if (mode !== "part")
-        partReturn.current = { mode, view: activeView, zoom, pan };
-      setPartPanel("geometry");
+      if (mode !== "part") {
+        partReturn.current = {
+          mode, view: activeView, zoom, pan,
+          scrollTop: document.querySelector(".job-setup")?.scrollTop ?? 0,
+        };
+        setPartPanel("geometry");
+      }
       fitPart(job.parts.find((p) => p.id === next.id));
     }
     if (next.kind === "sheet" && mode === "part") {
@@ -689,7 +755,7 @@ export default function App() {
     setControlsId(null);
     setDraft([]);
     setTool("select");
-    setContourIndex(-1);
+    selectCut(-1);
     setPlaying(false);
     setMode(next.kind === "part" ? "part" : "job");
   }
@@ -783,6 +849,7 @@ export default function App() {
   }
   function undo() {
     if (history.length) {
+      selectCut(contourIndex);
       setFuture((f) => [job, ...f]);
       setJob(history[history.length - 1]);
       setHistory((h) => h.slice(0, -1));
@@ -791,21 +858,30 @@ export default function App() {
   function redo() {
     if (future.length) {
       setHistory((h) => [...h, job]);
+      selectCut(contourIndex);
       setJob(future[0]);
       setFuture((f) => f.slice(1));
     }
   }
-  function activateJob(loaded: Job, path: string | null) {
+  function resetJobInteraction() {
     startupDefaultsApplied.current = true;
     setEngineReport(null);
     nestingWorker.current?.terminate();
     nestingWorker.current = null;
     setNestingBusy(false);
     setPlaying(false);
+    setSelected(null);
+    setControlsId(null);
+    setDraft([]);
+    setTool("select");
+    lastPaste.current = { text: "", sequence: 0 };
+  }
+  function activateJob(loaded: Job, path: string | null, snapshot: string) {
+    resetJobInteraction();
     const oldMaterial = loaded.materials.find(
       (m) => m.id === loaded.sheets[0].materialId,
     )!;
-    const shared = jobSchema.parse({
+    const shared = parseJobEdit(loaded, {
       ...loaded,
       machineSettings: withDefaultMachineCosts(
         loaded.machine,
@@ -818,7 +894,7 @@ export default function App() {
       },
     });
     setJob(shared);
-    setSavedSnapshot(JSON.stringify(path === null ? shared : loaded));
+    setSavedSnapshot(path === null ? JSON.stringify(shared) : snapshot);
     if (
       !loaded.sharedSetup &&
       (loaded.parts.some((p) => p.materialId !== loaded.sheets[0].materialId) ||
@@ -836,18 +912,13 @@ export default function App() {
     setFuture([]);
     setView({ kind: "sheet", id: loaded.sheets[0].id });
     setMode("job");
-    setSelected(null);
-    setControlsId(null);
-    setDraft([]);
-    setTool("select");
     setZoom(1);
     setPan({ x: 0, y: 0 });
-    lastPaste.current = { text: "", sequence: 0 };
   }
   function restoreDocument(doc: JobDocument) {
-    activateJob(doc.job, doc.filePath);
-    // Switching tabs restores an existing document; it is not a fresh import.
+    resetJobInteraction();
     setJob(doc.job);
+    setFilePath(doc.filePath);
     setSavedSnapshot(doc.savedSnapshot);
     setHistory(doc.history);
     setFuture(doc.future);
@@ -858,7 +929,7 @@ export default function App() {
     setPartPanel(doc.partPanel);
     setActiveDocumentId(doc.id);
     setSheetSelection({ sheetId: "", ids: [] });
-    setContourIndex(-1);
+    selectCut(-1);
     setPostReport(null);
     setMaterialEditor(null);
     partReturn.current = null;
@@ -896,9 +967,9 @@ export default function App() {
     const doc = newJobDocument(documentId, loaded, path);
     setDocuments([...liveDocuments(), doc]);
     setActiveDocumentId(documentId);
-    activateJob(loaded, path);
+    activateJob(loaded, path, doc.savedSnapshot);
     setSheetSelection({ sheetId: "", ids: [] });
-    setContourIndex(-1);
+    selectCut(-1);
     setPostReport(null);
     setMaterialEditor(null);
     setPartPanel("geometry");
@@ -1073,6 +1144,10 @@ export default function App() {
       });
       return;
     }
+    if (command === "toggle-stained-glass") {
+      updateLibrary({ ...library, stainedGlass: !stainedGlass });
+      return;
+    }
     if (command === "toggle-labels") {
       updateLibrary({ ...library, showFileLabels: !showFileLabels });
       return;
@@ -1119,7 +1194,7 @@ export default function App() {
           const documentId = id();
           const result = await window.jobFiles.open(documentId);
           if (result)
-            openDocument(readJob(result.job), result.path, documentId);
+            openDocument(result.job, result.path, documentId);
         } else openInput.current?.click();
       } else if (command === "close") {
         for (const doc of liveDocuments())
@@ -1283,6 +1358,19 @@ export default function App() {
       return notify("Add parts first");
     if (!all && targetView.kind === "part")
       return notify("Open a sheet to nest placed copies");
+    let input: Job | Project = outputsJob ? job : { ...targetProject, nesting: job.nesting };
+    if (stainedGlass) {
+      if (outputsJob) {
+        try {
+          input = glassNestingJob(job, fill ? sheetId : undefined);
+        } catch (error) {
+          return notify((error as Error).message);
+        }
+      } else {
+        const mismatch = glassMismatch(job, job.sheets.find(s => s.id === targetView.id)!);
+        if (mismatch) return notify(mismatch);
+      }
+    }
     const snapshot = job,
       viewAtStart = targetView;
     nestingStarted.current = Date.now();
@@ -1387,7 +1475,7 @@ export default function App() {
       worker.postMessage({
         fillSheetId: fill ? sheetId : undefined,
         processors, native,
-        value: outputsJob ? job : { ...targetProject, nesting: job.nesting },
+        value: input,
         rotate,
       });
     };
@@ -1511,7 +1599,7 @@ export default function App() {
     if (svg.current) observer.observe(svg.current);
     measure();
     return () => observer.disconnect();
-  }, [zoom, pan.x, pan.y, project.stock.width, project.stock.height]);
+  }, [mode, zoom, pan.x, pan.y, project.stock.width, project.stock.height]);
   useEffect(() => {
     const copy = (e: ClipboardEvent) => {
       if (document.querySelector("dialog[open]")) return;
@@ -1621,7 +1709,9 @@ export default function App() {
         duplicate();
       } else if (e.key === "Delete" || e.key === "Backspace") {
         e.preventDefault();
-        remove();
+        if (mode === "part" && partPanel === "cuts") {
+          if (!e.repeat) deleteTab(contourIndex, cutSelection.tab);
+        } else remove();
       } else if (e.key === "Escape") {
         setDraft([]);
         setTool("select");
@@ -1782,18 +1872,14 @@ export default function App() {
     if (parts.length) {
       if (mode === "job" || files.length > 1) {
         const materialId = activeSheet?.materialId ?? base.materials[0].id;
+        const currentMaterial = base.materials.find((m) => m.id === materialId)!;
+        const defaults = matchingDefaultMaterial(library, currentMaterial) ?? currentMaterial;
         editJob({
           ...base,
           parts: [
             ...base.parts,
             ...parts.map((p) => ({
-              ...newPartDefaults(
-                p,
-                matchingDefaultMaterial(
-                  library,
-                  base.materials.find((m) => m.id === materialId)!,
-                ) ?? base.materials.find((m) => m.id === materialId)!,
-              ),
+              ...newPartDefaults(p, defaults),
               materialId,
               quantity: 1,
             })),
@@ -1810,10 +1896,9 @@ export default function App() {
       `${parts.length} of ${files.length - consumedAssets.size} drawings imported${consumedAssets.size ? `; ${consumedAssets.size} supporting assets embedded` : ""}${[...failures, ...notices].length ? " - " + [...failures, ...notices].join(" - ") : ""}`,
     );
   }
-  const visible = preview.moves.slice(
-    0,
-    Math.ceil((preview.moves.length * progress) / 100),
-  );
+  const visible = useMemo(() => pathRuns(preview.moves.slice(
+    0, Math.ceil((preview.moves.length * progress) / 100),
+  )), [preview.moves, progress]);
   const commands = [
     {
       name: "Machine settings",
@@ -1824,6 +1909,7 @@ export default function App() {
       action: () => documentAction("import-settings"),
     },
     { name: "Display units: inches", action: () => documentAction("units-in") },
+    { name: stainedGlass ? "Disable stained glass mode" : "Enable stained glass mode", action: () => documentAction("toggle-stained-glass") },
     {
       name: "Display units: millimeters",
       action: () => documentAction("units-mm"),
@@ -1946,7 +2032,7 @@ export default function App() {
                   onClick={() => switchDocument(doc.id)}
                 >
                   {doc.job.name}
-                  {documentDirty(doc) ? " *" : ""}
+                  {(doc.id === activeDocumentId ? dirty : dirtyTabs.has(doc.id)) ? " *" : ""}
                 </button>
                 <button
                   className="close-job-tab"
@@ -2008,31 +2094,28 @@ export default function App() {
               <aside
                 className={`inspector ${mode === "job" ? "job-sidebar" : ""}`}
               >
-                <div className="panel-heading">
+                {mode !== "part" && <div className="panel-heading">
                   <span>WORKSPACE</span>
                   <Settings2 size={14} />
-                </div>
-                {mode === "part" && (
-                  <div className="part-editor-context">
-                    <button onClick={closePart}>Done editing</button>
-                    <b>{definition?.name}</b>
-                  </div>
-                )}
-                <h2>
-                  {
+                </div>}
+                <div className={mode === "part" ? "part-editor-context" : undefined}>
+                  <h2>
                     {
-                      job: "Jobs",
-                      sheets: "Sheets",
-                      library: "Presets",
-                      part: "Part editor",
-                      nest: "Sheet nesting",
-                      paths: "Cut strategy",
-                      material: "Material setup",
-                      mcp: "MCP connection",
-                      machine: "Machine settings",
-                    }[mode]
-                  }
-                </h2>
+                      {
+                        job: "Jobs",
+                        sheets: "Sheets",
+                        library: "Presets",
+                        part: "Part editor",
+                        nest: "Sheet nesting",
+                        paths: "Cut strategy",
+                        material: "Material setup",
+                        mcp: "MCP connection",
+                        machine: "Machine settings",
+                      }[mode]
+                    }
+                  </h2>
+                  {mode === "part" && <button onClick={closePart}>Done editing</button>}
+                </div>
                 {mode === "part" && (
                   <div
                     className="part-editor-tabs"
@@ -2051,6 +2134,7 @@ export default function App() {
                         role="tab"
                         aria-selected={partPanel === key}
                         onClick={() => {
+                          selectCut(contourIndex);
                           setPartPanel(key);
                           setTool("select");
                         }}
@@ -2095,6 +2179,12 @@ export default function App() {
                       )}
                     </select>
                   </label>
+                )}
+                {stainedGlass && mode === "part" && definition && (
+                  <GlassColor label={`Part color ${definition.name}`} value={definition.glassColor}
+                    colors={colors} onChange={glassColor => editJob({
+                      ...job, parts: job.parts.map(p => p.id === definition.id ? {...p, glassColor} : p),
+                    })} />
                 )}
                 {mode === "job" && (
                   <JobActions
@@ -2143,7 +2233,7 @@ export default function App() {
                   />
                 ) : (
                   <>
-                    <section>
+                    {!(mode === "part" && partPanel === "cuts") && <section>
                       <h3>
                         {activeSheet ? "MACHINE & STOCK" : "PART WORKSPACE"}
                       </h3>
@@ -2180,7 +2270,7 @@ export default function App() {
                           </p>
                         </>
                       ) : null}
-                    </section>
+                    </section>}
                     {mode === "nest" ? (
                       <section>
                         <h3>
@@ -2310,6 +2400,26 @@ export default function App() {
                         </section>
                       </SettingsScope>
                     ) : null}
+                    {mode === "part" && partPanel === "geometry" && definition && (
+                      <section>
+                        <h3>Mirror part</h3>
+                        <div className="button-row">
+                          {(["x", "y"] as const).map(axis => (
+                            <button key={axis}
+                              disabled={!definition.contours.length || draft.length > 0}
+                              onClick={() => {
+                                editJob(mirrorPart(job, definition.id, axis));
+                                setTool("select");
+                                setControlsId(null);
+                              }}>
+                              {axis === "x"
+                                ? <><FlipHorizontal2 size={16} /> Left / right</>
+                                : <><FlipVertical2 size={16} /> Top / bottom</>}
+                            </button>
+                          ))}
+                        </div>
+                      </section>
+                    )}
                     {mode === "part" && partPanel === "geometry" ? (
                       <section>
                         <h3>IMPORT & CREATE</h3>
@@ -2350,7 +2460,7 @@ export default function App() {
                             part={project.parts[0]}
                             onChange={(p) => {
                               edit({ ...project, parts: [p] });
-                              setContourIndex(0);
+                              selectCut(0);
                             }}
                           />
                         )}
@@ -2406,6 +2516,26 @@ export default function App() {
                             : material(key as keyof Project["material"], v)
                         }
                       >
+                        <PartTabEditor
+                          contour={cutContour}
+                          contourIndex={contourIndex}
+                          tabs={contourTabs}
+                          tabIndex={cutSelection.tab}
+                          placing={tool === "tabs"}
+                          hasClosedContour={project.parts[0].contours.some(c => c.closed)}
+                          material={job.materials.find(m => m.id === definition.materialId)}
+                          defaultWidth={contourCutDefaults(project.parts[0].process ?? project.material, project.tabRules, cutContour?.hole ? "holes" : "outer").width}
+                          onTogglePlace={() => {
+                            setTool(tool === "tabs" ? "select" : "tabs");
+                            setSelected(definition.id);
+                          }}
+                          onSelect={(tab) => {
+                            selectCut(contourIndex, tab);
+                            setTool("select");
+                          }}
+                          onChange={change => changeCutContour(contourIndex, change)}
+                          onDelete={(index) => deleteTab(contourIndex, index)}
+                        />
                         <div className="field-grid">
                           <NumberField
                             label="Stock to leave"
@@ -2467,17 +2597,10 @@ export default function App() {
                           part={project.parts[0]}
                           tabRules={project.tabRules}
                           baseProcess={project.parts[0].process ?? project.material}
-                          selected={Math.min(
-                            contourIndex,
-                            project.parts[0].contours.length - 1,
-                          )}
-                          onChange={(p) => edit({ ...project, parts: [p] })}
-                          placingTabs={tool === "tabs"}
-                          onTabs={() => {
-                            setTool("tabs");
-                            setSelected(definition.id);
-                          }}
+                          selected={contourIndex}
+                          onChange={editPartContours}
                           onEntry={() => {
+                            selectCut(contourIndex);
                             setTool("entry");
                             setSelected(definition.id);
                           }}
@@ -2673,6 +2796,8 @@ export default function App() {
             )}
             {mode === "job" ? (
               <JobSetup
+                colors={stainedGlass ? colors : undefined}
+                onMessage={notify}
                 onMaterialEdit={(mode, material) => {
                   const existing = matchingDefaultMaterial(library, material);
                   setMaterialEditor({
@@ -2705,10 +2830,11 @@ export default function App() {
                   setSelected(null);
                   setControlsId(null);
                 }}
-                renderSheetPreview={(sheet) => (
+                renderSheetPreview={(sheet, counts) => (
                   <SheetPreview
                     job={job}
                     sheet={sheet}
+                    counts={counts}
                     selectedId={selected}
                     selectedIds={
                       activeView.kind === "sheet" && activeView.id === sheet.id
@@ -2784,6 +2910,7 @@ export default function App() {
                     }}
                     controlsId={controlsId}
                     showLabels={showFileLabels}
+                    stainedGlass={stainedGlass}
                     showPaths={!!sheetToolpaths[sheet.id]}
                     onCutPicks={(cutPicks) => editJob({
                       ...job,
@@ -2832,7 +2959,10 @@ export default function App() {
                       setSelected(null);
                       setControlsId(null);
                     }}
-                    onEdit={(id) => openView({ kind: "part", id })}
+                    onEdit={(id, panel) => {
+                      openView({ kind: "part", id });
+                      if (panel) setPartPanel(panel);
+                    }}
                     onNest={(id) => runNest(false, id)}
                   />
                 )}
@@ -2950,7 +3080,9 @@ export default function App() {
                       {mode === "part" ? (
                         <>
                           {definition?.name}
-                          <span>Geometry, contours and cutting settings</span>
+                          <span>{cutPart
+                            ? copyCount ? `Tab changes apply to ${copyCount} placed ${copyCount === 1 ? "copy" : "copies"}` : "Editing source part"
+                            : "Geometry, contours and cutting settings"}</span>
                         </>
                       ) : (
                         <>
@@ -3044,7 +3176,7 @@ export default function App() {
                   <svg
                     ref={svg}
                     className={`bed tool-${tool}`}
-                    viewBox={`${-24 + pan.x} ${-22 + pan.y} ${(BED.width + 48) / zoom} ${(BED.height + 44) / zoom}`}
+                    viewBox={`${-24 + pan.x} ${-22 + pan.y} ${(previewBed.width + 48) / zoom} ${(previewBed.height + 44) / zoom}`}
                     onPointerDown={(e) => {
                       if (e.button === 1 || e.altKey) {
                         e.preventDefault();
@@ -3064,6 +3196,7 @@ export default function App() {
                         return;
                       }
                       if (tool === "tabs" || tool === "entry") return;
+                      if (cutPart) selectCut(-1);
                       setSelected(null);
                       setControlsId(null);
                     }}
@@ -3185,8 +3318,8 @@ export default function App() {
                         data-layer="part-editor-grid"
                         x={-24 + pan.x}
                         y={-22 + pan.y}
-                        width={(BED.width + 48) / zoom}
-                        height={(BED.height + 44) / zoom}
+                        width={(previewBed.width + 48) / zoom}
+                        height={(previewBed.height + 44) / zoom}
                         fill="url(#major)"
                       />
                     ) : (
@@ -3195,8 +3328,8 @@ export default function App() {
                           data-layer="wazer-bed"
                           x="0"
                           y="0"
-                          width={BED.width}
-                          height={BED.height}
+                          width={previewBed.width}
+                          height={previewBed.height}
                           fill="#1c282e"
                           stroke="#6c858f"
                           strokeWidth="0.7"
@@ -3204,8 +3337,8 @@ export default function App() {
                         <rect
                           x="0"
                           y="0"
-                          width={BED.width}
-                          height={BED.height}
+                          width={previewBed.width}
+                          height={previewBed.height}
                           fill="url(#major)"
                           pointerEvents="none"
                         />
@@ -3257,30 +3390,30 @@ export default function App() {
                           strokeDasharray="2 2"
                         />
                         {Array.from(
-                          { length: Math.floor(BED.width / 50) + 1 },
+                          { length: Math.floor(previewBed.width / rulerStep) + 1 },
                           (_, i) => (
                             <text
                               className="ruler"
                               key={`x${i}`}
-                              x={u.number(i * 50)}
+                              x={i * rulerStep}
                               y="-5"
                               textAnchor="middle"
                             >
-                              {u.number(i * 50)}
+                              {u.number(i * rulerStep)}
                             </text>
                           ),
                         )}
                         {Array.from(
-                          { length: Math.floor(BED.height / 50) + 1 },
+                          { length: Math.floor(previewBed.height / rulerStep) + 1 },
                           (_, i) => (
                             <text
                               className="ruler"
                               key={`y${i}`}
                               x="-6"
-                              y={i * 50 + 1}
+                              y={i * rulerStep + 1}
                               textAnchor="end"
                             >
-                              {u.number(i * 50)}
+                              {u.number(i * rulerStep)}
                             </text>
                           ),
                         )}
@@ -3348,42 +3481,23 @@ export default function App() {
                                   return notify(
                                     "Tabs and movable entry points require a closed contour",
                                   );
-                                setContourIndex(nearest.index);
+                                selectCut(nearest.index);
                                 if (tool !== "tabs" && tool !== "entry") return;
                                 const target = p.contours[nearest.index];
-                                const change =
-                                  tool === "tabs"
-                                    ? {
-                                        tabMode: "manual" as const,
-                                        tabs: [
-                                          ...(target.tabMode === "manual" ? target.tabs ?? [] : []),
-                                          {
-                                            position: nearest.fraction,
-                                            width: Math.max(
-                                              0.01,
-                                              contourCutDefaults(p.process ?? project.material, project.tabRules, target.hole ? "holes" : "outer").width,
-                                            ),
-                                          },
-                                        ],
-                                      }
-                                    : { startPosition: nearest.fraction };
-                                edit({
-                                  ...project,
-                                  parts: project.parts.map((q) =>
-                                    q.id === p.id
-                                      ? {
-                                          ...q,
-                                          contours: q.contours.map((c, j) =>
-                                            j === nearest.index
-                                              ? { ...c, ...change }
-                                              : c,
-                                          ),
-                                        }
-                                      : q,
-                                  ),
-                                });
+                                if (tool === "tabs") {
+                                  const tabs = tabsByContour[nearest.index];
+                                  if (tabs.length >= 100) return notify("A contour can have up to 100 tabs.");
+                                  const width = contourCutDefaults(p.process ?? project.material, project.tabRules, target.hole ? "holes" : "outer").width;
+                                  changeCutContour(nearest.index, {
+                                    tabMode: "manual",
+                                    tabs: [...tabs, { position: nearest.fraction, width: Math.max(0.01, width) }],
+                                  });
+                                  selectCut(nearest.index, tabs.length);
+                                } else {
+                                  changeCutContour(nearest.index, { startPosition: nearest.fraction });
+                                  setTool("select");
+                                }
                                 setSelected(p.id);
-                                if (tool === "entry") setTool("select");
                                 return;
                               }
                               if (tool === "pen") return;
@@ -3402,13 +3516,14 @@ export default function App() {
                           >
                             <path
                               d={contours
+                                .filter(c => !stainedGlass || !p.glassColor || c.closed)
                                 .map(
                                   (c) =>
                                     `M${c.points.map((v) => `${v.x},${v.y}`).join(" L")}${c.closed ? " Z" : ""}`,
                                 )
                                 .join(" ")}
                               fill={
-                                p.id === selected ? "#e7a66c22" : "#7d9ba014"
+                                stainedGlass && p.glassColor ? p.glassColor : p.id === selected ? "#e7a66c22" : "#7d9ba014"
                               }
                               fillRule="evenodd"
                               pointerEvents={definition && (tool === "tabs" || tool === "entry") ? "none" : undefined}
@@ -3419,6 +3534,10 @@ export default function App() {
                                 strokeWidth: p.id === selected ? 1.8 : 1.2,
                               }}
                             />
+                            {stainedGlass && p.glassColor && contours.filter(c => !c.closed).map((c, i) => (
+                              <polyline key={i} points={c.points.map(v => `${v.x},${v.y}`).join(" ")}
+                                fill="none" stroke={p.glassColor} strokeWidth={2} vectorEffect="non-scaling-stroke" />
+                            ))}
                             {definition && partPanel === "cuts" && (
                               <path
                                 data-layer="contour-hit-area"
@@ -3437,7 +3556,7 @@ export default function App() {
                                 {String(i + 1).padStart(2, "0")} / {p.name}
                               </text>
                             ) : null}
-                            {p.id === selected && controlsId !== p.id ? (
+                            {p.id === selected && controlsId !== p.id && !cutPart ? (
                               <rect
                                 x={partBounds(p).x - 1.5}
                                 y={partBounds(p).y - 1.5}
@@ -3490,8 +3609,8 @@ export default function App() {
                           view={{
                             x: -24 + pan.x - origin.x,
                             y: -22 + pan.y - origin.y,
-                            width: (BED.width + 48) / zoom,
-                            height: (BED.height + 44) / zoom,
+                            width: (previewBed.width + 48) / zoom,
+                            height: (previewBed.height + 44) / zoom,
                           }}
                           onDuplicate={duplicate}
                           onDelete={remove}
@@ -3510,31 +3629,6 @@ export default function App() {
                           }}
                         />
                       ) : null}
-                      {definition && partPanel === "cuts"
-                        ? project.parts.map((p) => (
-                            <PartCutHandles
-                              key={p.id}
-                              placing={tool === "tabs" || tool === "entry"}
-                              part={p}
-                              project={project}
-                              preview={preview as ReturnType<typeof plan>}
-                              pixelsPerMm={pixelsPerMm}
-                              onSelect={(index) => {
-                                setContourIndex(index);
-                                setSelected(p.id);
-                                setTool("select");
-                              }}
-                              onChange={(next) =>
-                                edit({
-                                  ...project,
-                                  parts: project.parts.map((q) =>
-                                    q.id === p.id ? next : q,
-                                  ),
-                                })
-                              }
-                            />
-                          ))
-                        : null}
                       {definition &&
                       project.parts[0]?.contours[contourIndex] ? (
                         <path
@@ -3568,12 +3662,10 @@ export default function App() {
                         : null}
                       {showCutPreview
                         ? visible.map((m, i) => (
-                            <line
+                            <path
                               key={i}
-                              x1={m.from.x}
-                              y1={m.from.y}
-                              x2={m.to.x}
-                              y2={m.to.y}
+                              d={m.d}
+                              fill="none"
                               stroke={
                                 m.kind === "rapid"
                                   ? "#75979f"
@@ -3589,6 +3681,26 @@ export default function App() {
                             />
                           ))
                         : null}
+                      {cutPart && (
+                        <PartCutHandles
+                          key={cutPart.id}
+                          placing={tool === "tabs" || tool === "entry"}
+                          part={cutPart}
+                          project={project}
+                          preview={preview}
+                          tabsByContour={tabsByContour}
+                          selectedTab={cutSelection.tab}
+                          selectedContour={contourIndex}
+                          onDeleteTab={deleteTab}
+                          pixelsPerMm={pixelsPerMm}
+                          onSelect={(index, tab) => {
+                            selectCut(index, tab);
+                            setSelected(cutPart.id);
+                            setTool("select");
+                          }}
+                          onChange={editPartContours}
+                        />
+                      )}
                       {draft.length ? (
                         <polyline
                           points={draft.map((p) => `${p.x},${p.y}`).join(" ")}
@@ -3609,10 +3721,12 @@ export default function App() {
                     <div className="canvas-help">
                       <span className="green-dot" />
                       Display units: {u.unit}{" "}
-                      <span>
+                      {cutPart ? <span>{tool === "tabs" ? "Click an edge to add a tab · Esc to finish"
+                        : tool === "entry" ? "Click an edge to set the pierce entry"
+                        : "Drag yellow handles to move tabs · Delete removes the selected tab"}</span> : <span>
                         Double-click a part for rotate/actions · Alt + drag to
                         pan
-                      </span>
+                      </span>}
                     </div>
                   )}
                   <div className="view-controls">
@@ -3657,20 +3771,20 @@ export default function App() {
                         onClick={() => {
                           const fit = Math.min(
                             5,
-                            (BED.width + 48) / (project.stock.width + 40),
-                            (BED.height + 44) / (project.stock.height + 40),
+                            (previewBed.width + 48) / (project.stock.width + 40),
+                            (previewBed.height + 44) / (project.stock.height + 40),
                           );
                           setZoom(fit);
                           setPan({
                             x:
                               origin.x +
                               project.stock.width / 2 -
-                              (BED.width + 48) / fit / 2 +
+                              (previewBed.width + 48) / fit / 2 +
                               24,
                             y:
                               origin.y +
                               project.stock.height / 2 -
-                              (BED.height + 44) / fit / 2 +
+                              (previewBed.height + 44) / fit / 2 +
                               22,
                           });
                         }}

@@ -1,6 +1,6 @@
 {
   "name": "wam-local",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "private": true,
   "license": "0BSD",
   "type": "module",
@@ -11,7 +11,7 @@
     "desktop": "npm run prepare:nesting && npm run build && electron .",
     "prepare:nesting": "node scripts/prepare-nesting.mjs",
     "build": "tsc --noEmit && vite build && npm run build:mcp && npm run build:desktop",
-    "build:desktop": "esbuild src/desktop/material-library.ts --bundle --platform=node --format=cjs --packages=external --outfile=dist-electron/library.cjs && esbuild src/desktop/nesting-engine.ts --bundle --platform=node --format=cjs --outfile=dist-electron/nesting.cjs",
+    "build:desktop": "esbuild src/desktop/material-library.ts --bundle --platform=node --format=cjs --outfile=dist-electron/library.cjs && esbuild src/desktop/nesting-engine.ts --bundle --platform=node --format=cjs --outfile=dist-electron/nesting.cjs",
     "test": "vitest run",
     "mcp": "tsx src/mcp/server.ts",
     "package": "npm run prepare:nesting && npm run build && electron-builder --win nsis --x64 --arm64 --ia32 --publish never",
@@ -25,6 +25,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "clipper-lib": "^6.4.2",
+    "delaunator": "^5.1.0",
     "dxf-parser": "^1.1.2",
     "electron-updater": "^6.8.11",
     "fflate": "^0.8.3",

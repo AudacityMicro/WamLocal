@@ -1,5 +1,5 @@
 import type { Part, Project } from "./model";
-import { effectivePierceDiameter } from "./model";
+import { contourCutMode, effectivePierceDiameter } from "./model";
 import { contourCutDefaults } from "./tab-defaults";
 import type { Job } from "./job";
 
@@ -17,7 +17,7 @@ export function processClearance(p: Part, project: Project) {
       process.kerf / 2,
       effectivePierceDiameter(process) / 2,
       ...p.contours.map((c) =>
-        (c.cut ?? p.cut) === "centerline"
+        contourCutMode(p, c) === "centerline"
           ? 0
           : (c.lead ??
             contourCutDefaults(
@@ -27,7 +27,7 @@ export function processClearance(p: Part, project: Project) {
             ).lead),
       ),
     ) +
-    Math.max(0, p.stockToLeave ?? 0) +
+    (p.contours.some((c) => c.closed) ? Math.max(0, p.stockToLeave ?? 0) : 0) +
     project.stock.spacing / 2
   );
 }

@@ -1,6 +1,7 @@
 import { NumericInput } from "./NumericInput";
 import { boxSelectParts } from "../core/box-selection";
 import { GcodeSimulator } from "./GcodeSimulator";
+import { glassKey, glassMismatch } from "../core/glass-nesting";
 import {
   useMemo,
   useState,
@@ -21,16 +22,15 @@ import {
   Plus,
 } from "lucide-react";
 import {
-  sheetProject,
+  previewSheetProject,
   cutGeometryKey,
   BED,
   materialsCompatible,
-  placedCount,
   type Job,
   type Sheet,
 } from "../core/job";
 import { transformed, partBounds } from "../core/geometry";
-import { planForPosting as plan } from "../core/postprocessor";
+import { useSheetPaths } from "./use-sheet-paths";
 import type { CutPicks, Part, Point } from "../core/model";
 import {
   isSheetLayoutLegal,
@@ -41,9 +41,27 @@ import { workOriginPoint } from "../core/work-origin";
 import { LengthInput, useDisplayUnits } from "./display-units";
 import { PartControls } from "./PartControls";
 import { snapPartAlignment } from "../core/alignment-snap";
+
+const localPartPaths = new WeakMap<Part["contours"], string>();
+function partPath(contours: Part["contours"], closedOnly = false) {
+  if (closedOnly && contours.some(c => !c.closed)) return partPath(contours.filter(c => c.closed));
+  const cached = localPartPaths.get(contours);
+  if (cached !== undefined) return cached;
+  const path = contours
+    .map(
+      (c) =>
+        `M${c.points.map(({ x, y }) => `${x},${y}`).join(" L")}${c.closed ? " Z" : ""}`,
+    )
+    .join(" ");
+  localPartPaths.set(contours, path);
+  return path;
+}
+
 export function SheetPreview({
   job,
+  stainedGlass = false,
   sheet,
+  counts,
   selectedId,
   selectedIds,
   onSelectMany,
@@ -71,7 +89,9 @@ export function SheetPreview({
   onShowPaths: (value: boolean) => void;
   onCutPicks: (picks: CutPicks) => void;
   job: Job;
+  stainedGlass?: boolean;
   sheet: Sheet;
+  counts: ReadonlyMap<string, number>;
   selectedId: string | null;
   selectedIds: string[];
   onSelectMany: (sheetId: string, ids: string[]) => void;
@@ -90,7 +110,7 @@ export function SheetPreview({
   onAdd: (sheetId: string, partId: string) => void;
   onEnforceSpacing: (sheetId: string, enforce: boolean) => void;
   onSnapAlignment: (sheetId: string, enabled: boolean) => void;
-  onEdit: (id: string) => void;
+  onEdit: (id: string, panel?: "cuts") => void;
   onNest: (id: string) => void;
   onPost: (id?: string) => void;
   disabled?: boolean;
@@ -103,13 +123,28 @@ export function SheetPreview({
   const [pickingOrder, setPickingOrder] = useState(false);
   const [addPartId, setAddPartId] = useState("");
   const [alignmentGuides, setAlignmentGuides] = useState<Partial<Point>>({});
-  const availableParts = job.parts.filter(
-    (p) =>
-      p.contours.length &&
-      materialsCompatible(
-        job.materials.find((m) => m.id === p.materialId),
-        job.materials.find((m) => m.id === sheet.materialId),
-      ),
+  const availableParts = useMemo(() => {
+    const materials = new Map(job.materials.map((m) => [m.id, m]));
+    const stock = materials.get(sheet.materialId);
+    const compatible = new Set(
+      job.materials
+        .filter((m) => materialsCompatible(m, stock))
+        .map((m) => m.id),
+    );
+    return job.parts.filter(
+      (p) => p.contours.length && compatible.has(p.materialId) &&
+        (!stainedGlass || glassKey(p) === glassKey(sheet)),
+    );
+  }, [job.parts, job.materials, sheet.materialId, sheet.glassColor, stainedGlass]);
+  const partOptions = useMemo(
+    () =>
+      availableParts.map((p) => (
+        <option key={p.id} value={p.id}>
+          {p.name} · {Math.max(0, p.quantity - (counts.get(p.id) ?? 0))}{" "}
+          unplaced
+        </option>
+      )),
+    [availableParts, counts],
   );
   const chosenPartId = availableParts.some((p) => p.id === addPartId)
     ? addPartId
@@ -138,13 +173,21 @@ export function SheetPreview({
   const [box, setBox] = useState<{ start: Point; end: Point } | null>(null);
   const boxRef = useRef<typeof box>(null);
   const selectedSet = new Set(selectedIds);
-  const project = useMemo(() => sheetProject(job, sheet.id), [job, sheet.id]);
+  const stockColor = stainedGlass ? sheet.glassColor : undefined;
+  const project = useMemo(() => previewSheetProject(job, sheet.id), [job, sheet.id]);
+  const warning = useMemo(() => {
+    const mismatch = stainedGlass && glassMismatch(job, sheet);
+    if (mismatch) return mismatch;
+    if (job.independentSheetSizes && project.parts.some(p => {
+      const b = partBounds(p);
+      return b.x < 0 || b.y < 0 || b.x + b.width > sheet.stock.width + 1e-6 ||
+        b.y + b.height > sheet.stock.height + 1e-6;
+    })) return "Parts extend beyond this sheet. Resize the sheet or nest again.";
+  }, [job, sheet, stainedGlass, project]);
   const picking = pickingOrder && job.cutOrder === "pick-order" && !disabled;
   const picks = project.cutPicks ?? [];
-  const paths = useMemo(
-    () => (showPaths || showOrder || picking ? plan(project) : null),
-    [project, showPaths, showOrder, picking],
-  );
+  const needPaths = showPaths || showOrder || picking;
+  const paths = useSheetPaths(project, needPaths);
   const pickable = useMemo(
     () =>
       new Set(
@@ -176,13 +219,23 @@ export function SheetPreview({
       ]);
   };
   const parts = draft?.parts ?? project.parts;
+  const labels = useMemo(
+    () =>
+      showLabels ? new Map(parts.map((p) => [p.id, partBounds(p)])) : null,
+    [parts, showLabels],
+  );
   const selected = parts.find((p) => p.id === selectedId),
     origin = sheet.wcs,
-    workOrigin = workOriginPoint(sheet, project.parts),
+    workOrigin = useMemo(() => workOriginPoint(sheet, project.parts), [sheet, project.parts]),
     machine = job.machineSettings ?? BED;
   const base =
     fit === "bed"
-      ? { x: -12, y: -12, width: BED.width + 24, height: BED.height + 24 }
+      ? {
+          x: -12,
+          y: -12,
+          width: machine.width + 24,
+          height: machine.height + 24,
+        }
       : {
           x: origin.x - 12,
           y: origin.y - 12,
@@ -286,10 +339,17 @@ export function SheetPreview({
   };
   return (
     <div className="sheet-preview" data-sheet-preview={sheet.id}>
+      {warning && <div role="alert" className="sheet-warning">{warning}</div>}
       {simulating && (
         <GcodeSimulator
           job={job}
           sheet={sheet}
+          stockColor={stockColor}
+          glassPreview={stainedGlass && project.parts.map(p => p.glassColor && (
+            <path key={p.id} d={partPath(p.contours, true)}
+              transform={`translate(${p.x} ${p.y}) rotate(${p.rotation}) scale(${p.scale})`}
+              fill={p.glassColor} fillRule="evenodd" />
+          ))}
           onClose={() => setSimulating(false)}
         />
       )}
@@ -305,12 +365,7 @@ export function SheetPreview({
             {!availableParts.length && (
               <option value="">No compatible parts</option>
             )}
-            {availableParts.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} · {Math.max(0, p.quantity - placedCount(job, p.id))}{" "}
-                unplaced
-              </option>
-            ))}
+            {partOptions}
           </select>
         </label>
         <button
@@ -463,6 +518,7 @@ export function SheetPreview({
           <Magnet size={15} />
         </button>
       </div>
+      {needPaths && !paths && <div role="status" className="preview-loading">Updating toolpaths…</div>}
       <div className="sheet-preview-canvas">
         <svg
           ref={svg}
@@ -630,8 +686,8 @@ export function SheetPreview({
             data-layer="machine-bed"
             x={0}
             y={0}
-            width={BED.width}
-            height={BED.height}
+            width={machine.width}
+            height={machine.height}
             fill="#172328"
             stroke="#53656b"
             strokeWidth=".6"
@@ -653,7 +709,7 @@ export function SheetPreview({
               points={sheet.stock.outline
                 .map((p) => `${p.x + origin.x},${p.y + origin.y}`)
                 .join(" ")}
-              fill="#384b43"
+              fill={stockColor ?? "#384b43"}
               stroke="#a9b6ae"
               strokeWidth=".5"
             />
@@ -664,7 +720,7 @@ export function SheetPreview({
               y={origin.y}
               width={sheet.stock.width}
               height={sheet.stock.height}
-              fill="#384b43"
+              fill={stockColor ?? "#384b43"}
               stroke="#a9b6ae"
               strokeWidth=".5"
             />
@@ -672,8 +728,8 @@ export function SheetPreview({
           <rect
             x={0}
             y={0}
-            width={BED.width}
-            height={BED.height}
+            width={machine.width}
+            height={machine.height}
             fill={`url(#${patternId})`}
             pointerEvents="none"
           />
@@ -683,7 +739,7 @@ export function SheetPreview({
             y={origin.y + sheet.stock.margin}
             width={Math.max(0, sheet.stock.width - 2 * sheet.stock.margin)}
             height={Math.max(0, sheet.stock.height - 2 * sheet.stock.margin)}
-            fill="#1a485025"
+            fill={stockColor ? "none" : "#1a485025"}
             stroke="#b5bd8b"
             strokeWidth=".4"
             strokeDasharray="2 2"
@@ -762,23 +818,25 @@ export function SheetPreview({
                 }}
               >
                 <path
-                  d={transformed(p)
-                    .map(
-                      (c) =>
-                        `M${c.points.map((v) => `${v.x},${v.y}`).join(" L")}${c.closed ? " Z" : ""}`,
-                    )
-                    .join(" ")}
-                  fill={selectedSet.has(p.id) ? "#e7a66c25" : "#a0bfba14"}
+                  d={partPath(p.contours, !!(stainedGlass && p.glassColor))}
+                  transform={`translate(${p.x} ${p.y}) rotate(${p.rotation}) scale(${p.scale})`}
+                  fill={stainedGlass && p.glassColor ? p.glassColor : selectedSet.has(p.id) ? "#e7a66c25" : "#a0bfba14"}
                   fillRule="evenodd"
                   stroke={selectedSet.has(p.id) ? "#f5b174" : "#aec7c8"}
                   strokeWidth={selectedSet.has(p.id) ? 1.5 : 1}
                   vectorEffect="non-scaling-stroke"
                 />
-                {showLabels && (
+                {stainedGlass && p.glassColor && p.contours.some(c => !c.closed) && (
+                  <path d={partPath(p.contours.filter(c => !c.closed))}
+                    transform={`translate(${p.x} ${p.y}) rotate(${p.rotation}) scale(${p.scale})`}
+                    fill="none" stroke={selectedSet.has(p.id) ? "#f5b174" : p.glassColor}
+                    strokeWidth={2} vectorEffect="non-scaling-stroke" />
+                )}
+                {labels && (
                   <text
                     className="part-label"
-                    x={partBounds(p).x}
-                    y={partBounds(p).y - 2}
+                    x={labels.get(p.id)!.x}
+                    y={labels.get(p.id)!.y - 2}
                     pointerEvents="none"
                   >
                     {p.name}
@@ -827,22 +885,20 @@ export function SheetPreview({
             )}
             {showPaths && !draft && paths && (
               <g data-layer="toolpaths" pointerEvents="none">
-                {paths.moves.map((m, i) => (
-                  <line
+                {paths.runs.map(({ kind, d }, i) => (
+                  <path
                     key={i}
-                    x1={m.from.x}
-                    y1={m.from.y}
-                    x2={m.to.x}
-                    y2={m.to.y}
+                    d={d}
+                    fill="none"
                     stroke={
-                      m.kind === "rapid"
+                      kind === "rapid"
                         ? "#83a7b1"
-                        : m.kind === "tab"
+                        : kind === "tab"
                           ? "#eac76e"
                           : "#89d6ac"
                     }
-                    strokeWidth={m.kind === "rapid" ? 0.5 : 1.5}
-                    strokeDasharray={m.kind === "rapid" ? "3 2" : undefined}
+                    strokeWidth={kind === "rapid" ? 0.5 : 1.5}
+                    strokeDasharray={kind === "rapid" ? "3 2" : undefined}
                     vectorEffect="non-scaling-stroke"
                   />
                 ))}
@@ -990,6 +1046,13 @@ export function SheetPreview({
               }
             >
               <Pencil size={15} />
+            </button>
+            <button
+              title="Edit tabs on every copy of this part"
+              aria-label={`Edit tabs for ${selected.name} on ${sheet.name}`}
+              onClick={() => selected.definitionId && onEdit(selected.definitionId, "cuts")}
+            >
+              Edit tabs
             </button>
             <button
               title="Duplicate placement"

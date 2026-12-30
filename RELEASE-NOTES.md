@@ -1,17 +1,18 @@
-# Wam Local 1.2.0
+# Wam Local 1.3.0
 
-## Nesting
+## Design and layout
 
-- Automatic nesting compares Scanline, Beam and Skyline alongside the existing methods on eligible jobs. Scanline tries contour gaps and staggered rows, Beam explores multiple placement sequences, and Skyline packs clearance boxes.
-- Nesting balances workers across available logical processors. The progress bar shows the methods checked or time used, and **Stop and keep best** keeps a validated layout when one is available.
-- **Last nest** lists the specific methods that produced each layout, including ties and worker allocations.
+- Split disconnected SVG or DXF profiles into separate parts and mirror parts left to right or top to bottom.
+- Enable **Stained glass mode** from the File menu to assign colors to parts and sheets. Nesting groups parts on matching-color sheets and creates additional sheets as needed.
+- Resize individual sheets after nesting. The preview flags parts that extend beyond the resized stock.
+- Large jobs stay more responsive while editing tabs and generating sheet previews.
 
-## Cut setup and order
+## Cutting and posting
 
-- **Jobs → Cut order** offers directional sweeps, horizontal and vertical zigzags, inside-to-outside and outside-to-inside sequencing, and part priorities. **Pick cuts** lets you choose individual contours on each sheet.
-- **Show cut order** numbers pierces in the sheet preview. The simulator and posted G-code use the same sequence.
-- Set tab width, count, area limits, lead-in length and shape, and lead overlap separately for holes and outer perimeters. New jobs default to a minimum hole area of **4 in²** for automatic tabs. Manual tabs remain available on smaller holes.
-- Retaining tabs stay on the intended feature when a part is rotated on a sheet.
+- Post open contours as centerline cuts and configure custom machine bed dimensions.
+- Eligible thin slots and lettering use single-kerf centerlines. Review the preview for narrow bridges between strokes.
+- Stationary pierces get one additional second by default. Adjust the extra time and single-kerf setting under **Jobs → Tabs & lead-ins → Holes**.
+- Fixed an export failure when the Windows app posts thin-slot toolpaths.
 
 ## Install or update
 

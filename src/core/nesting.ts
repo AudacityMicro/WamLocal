@@ -14,6 +14,7 @@ import {
 import { area, bounds, transformed } from "./geometry";
 import type { Part, Point, Project } from "./model";
 import { advancedPack } from "./advanced-nesting";
+import { DEFAULT_BED_SIZE } from "./machine-settings";
 
 const S = 10000;
 type Path = Point[];
@@ -173,20 +174,23 @@ export function packSheet(
   budgetMs?: number,
 ): NestingResult {
   budgetMs ??= searchBudget(project, allowRotation).initialMs;
-  if (project.machineSettings) {
-    const m = project.machineSettings,
-      o = project.bedOffset ?? { x: 0, y: 0 };
-    if (o.x < 0 || o.y < 0 || o.x >= m.width || o.y >= m.height)
-      throw Error("Sheet position is outside the maximum cutting area");
-    project = {
-      ...project,
-      stock: {
-        ...project.stock,
-        width: Math.min(project.stock.width, m.width - o.x),
-        height: Math.min(project.stock.height, m.height - o.y),
-      },
-    };
-  }
+  const bed = project.machineSettings ?? DEFAULT_BED_SIZE;
+  const origin = project.bedOffset ?? { x: 0, y: 0 };
+  if (
+    origin.x < 0 ||
+    origin.y < 0 ||
+    origin.x >= bed.width ||
+    origin.y >= bed.height
+  )
+    throw Error("Sheet position is outside the maximum cutting area");
+  project = {
+    ...project,
+    stock: {
+      ...project.stock,
+      width: Math.min(project.stock.width, bed.width - origin.x),
+      height: Math.min(project.stock.height, bed.height - origin.y),
+    },
+  };
   const cfg = searchSettings(project.nesting);
   if (
     (cfg && cfg.rotationStep !== 90) ||

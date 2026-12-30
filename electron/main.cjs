@@ -119,6 +119,8 @@ if (process.argv.includes("--wam-cam-import")) {
       }
       const labels = menu?.getMenuItemById("file-labels");
       if (labels) labels.checked = value.showFileLabels;
+      const glass = menu?.getMenuItemById("stained-glass");
+      if (glass) glass.checked = value.stainedGlass === true;
       for (const [id, flag] of [
         ["post-sheet", value.canPostSheet],
         ["post-all", value.canPostAll],
@@ -182,6 +184,13 @@ if (process.argv.includes("--wam-cam-import")) {
               label: "Post all…",
               enabled: false,
               click: () => fileCommand("post-all"),
+            },
+            { type: "separator" },
+            {
+              id: "stained-glass",
+              label: "Stained glass mode",
+              type: "checkbox",
+              click: () => fileCommand("toggle-stained-glass"),
             },
             { type: "separator" },
             { role: "quit" },
