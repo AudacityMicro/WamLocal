@@ -1,4 +1,5 @@
 import { id, type Part, type Project } from "./model";
+import { glassKey, type NestingJob } from "./glass-nesting";
 import {
   jobSchema,
   definitionContours,
@@ -55,7 +56,7 @@ type Placement = Sheet["placements"][number];
 
 /** Pack batches per sheet, keeping a validated incumbent rather than repacking every copy. */
 export function nestJobDetailed(
-  job: Job,
+  job: NestingJob,
   rotate?: boolean,
   options: Options = {},
 ): JobNestingReport {
@@ -103,18 +104,21 @@ export function nestJobDetailed(
       s.placements.filter((p) => p.locked || cfg.preservePlaced),
     ]),
   );
-  const setPartIds = job.parts.filter((p) => p.quantity > 0).map((p) => p.id);
-  const balanced = (placements: Placement[]) => {
+  const matches = (e: Placement, s: Sheet) =>
+    !job.matchGlassColors || glassKey(definitions.get(e.partId)!) === glassKey(s);
+  const setIds = (s: Sheet) => job.parts.filter(p => p.quantity > 0 &&
+    (!job.matchGlassColors || glassKey(p) === glassKey(s))).map(p => p.id);
+  const balanced = (sheet: Sheet, placements: Placement[]) => {
     const counts = new Map<string, number>();
     for (const p of placements)
       counts.set(p.partId, (counts.get(p.partId) ?? 0) + 1);
     return (
-      new Set(setPartIds.map((partId) => counts.get(partId) ?? 0)).size <= 1
+      new Set(setIds(sheet).map((partId) => counts.get(partId) ?? 0)).size <= 1
     );
   };
   if (cfg.completeSets) {
     for (const sheet of job.sheets)
-      if (!balanced(retained.get(sheet.id)!))
+      if (!balanced(sheet, retained.get(sheet.id)!))
         throw Error(
           `${sheet.name}: locked or preserved placements must contain equal copies of every included part for complete-set nesting. Unlock placements or turn off Keep current placements.`,
         );
@@ -199,6 +203,8 @@ export function nestJobDetailed(
   // Validate locked placements once; existing valid layouts are eligible incumbents.
   for (const s of job.sheets) {
     const fixed = retained.get(s.id)!;
+    if (fixed.some(e => !matches(e, s)))
+      throw Error(`${s.name}: a locked or preserved part has a different glass color. Unlock it or turn off Keep current placements.`);
     if (fixed.length)
       packSheet(
         projectFor(
@@ -212,7 +218,7 @@ export function nestJobDetailed(
   const consider = (candidate: Job, methods: Set<string>) => {
     if (
       cfg.completeSets &&
-      candidate.sheets.some((s) => !balanced(s.placements))
+      candidate.sheets.some((s) => !balanced(s, s.placements))
     )
       return false;
     const count = candidate.sheets.reduce((n, s) => n + s.placements.length, 0),
@@ -243,7 +249,8 @@ export function nestJobDetailed(
     }
     return false;
   };
-  if (job.sheets.some((s) => s.placements.length)) {
+  if (job.sheets.some((s) => s.placements.length) &&
+      job.sheets.every(s => s.placements.every(e => matches(e, s)))) {
     try {
       for (const s of job.sheets)
         if (s.placements.length)
@@ -347,6 +354,7 @@ export function nestJobDetailed(
       return result;
     };
     const compatible = (e: Placement, s: Sheet) =>
+      matches(e, s) &&
       materialsCompatible(
         materials.get(definitions.get(e.partId)!.materialId),
         materials.get(s.materialId),
@@ -385,6 +393,7 @@ export function nestJobDetailed(
         );
       }
       if (!pool.length) return false;
+      const setPartIds = cfg.completeSets ? setIds(sheet) : [];
       const averageVertices =
         pool
           .slice(0, 24)
@@ -594,6 +603,7 @@ export function nestJobDetailed(
           ...template,
           id: id(),
           name: `Sheet ${work.sheets.length + 1}`,
+          ...(job.matchGlassColors && { glassColor: glassKey(definitions.get(first.partId)!) }),
           materialId,
           placements: [],
         };

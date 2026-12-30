@@ -12,6 +12,18 @@ export async function verifyWorkbench(page) {
     name:'kit.svg', mimeType:'image/svg+xml',
     buffer:Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="80mm" height="30mm" viewBox="0 0 80 30"><path d="M0 0H30V30H0Z M8 8H12V12H8Z M40 0H70V30H40Z"/></svg>'),
   });
+  const editKit = page.getByRole('button',{name:'Edit part kit.svg',exact:true});
+  await editKit.waitFor();
+  const outline = () => page.locator('.setup-row').filter({has:editKit}).locator('.part-thumbnail path').first().getAttribute('d');
+  const original = await outline();
+  await editKit.click();
+  await page.getByRole('button',{name:'Left / right',exact:true}).click();
+  await page.getByRole('button',{name:'Top / bottom',exact:true}).click();
+  await page.getByRole('button',{name:'Done editing'}).click();
+  assert.notEqual(await outline(),original);
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Control+z');
+  assert.equal(await outline(),original);
   await page.getByRole('button',{name:'Split into parts kit.svg'}).click();
   await page.getByRole('button',{name:'Edit part kit · 2',exact:true}).waitFor();
   assert.equal(await parts.count(),initialParts + 2);

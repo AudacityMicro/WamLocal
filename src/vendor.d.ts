@@ -35,6 +35,7 @@ interface Window {
     updateViewPreferences(value: {
       units: "mm" | "in";
       showFileLabels: boolean;
+      stainedGlass: boolean;
       canPostSheet?: boolean;
       canPostAll?: boolean;
     }): void;

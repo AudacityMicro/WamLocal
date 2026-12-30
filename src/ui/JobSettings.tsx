@@ -336,6 +336,23 @@ export function JobSettings({
             Set the tab count to zero to skip automatic tabs. Set the lead-in
             length to zero to disable the lead-in.
           </p>
+          {role === "holes" && <>
+            <label className="field">
+              <span>Extra pierce-only time · s</span>
+              <NumericInput data-default-key="pierceOnlyExtra" aria-label="Extra pierce-only time"
+                min={0} max={60} value={values.pierceOnlyExtra}
+                onChange={pierceOnlyExtra => updateRole({ pierceOnlyExtra })} />
+            </label>
+            <label className="check">
+              <input type="checkbox" data-default-key="thinSlots" checked={values.thinSlots}
+                onChange={e => updateRole({ thinSlots: e.target.checked })} />
+              Cut thin slots with a single kerf
+            </label>
+            <p className="micro">
+              Narrow strokes can widen to the kerf. Check the toolpath preview
+              for gaps between letters. Extra time applies only to stationary pierces.
+            </p>
+          </>}
           <div className="field-grid">
             {role === "holes" && (
               <SettingsScope

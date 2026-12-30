@@ -7,6 +7,8 @@ import { defaultMachineSettings } from "./machine-settings";
 import { materialName, materialQuality, thicknessKey } from "./material-selection";
 import {
   BED,
+  cutGeometryKey,
+  sheetCutPicks,
   jobSchema,
   placedCount,
   materialsCompatible,
@@ -16,6 +18,44 @@ import {
   type MaterialLibrary,
   type JobMaterial,
 } from "./job";
+
+/** Reflect through the displayed bounds, keeping the part transform and path order. */
+export function mirrorPart(job: Job, partId: string, axis: "x" | "y"): Job {
+  const part = job.parts.find(p => p.id === partId);
+  if (!part?.contours.length) return job;
+  // Project onto the selected editor axis in local coordinates. Translation
+  // and uniform scale cancel when reflecting about the midpoint.
+  const angle = part.rotation * Math.PI / 180;
+  const cos = Math.cos(angle), sin = Math.sin(angle);
+  const nx = axis === "x" ? cos : sin, ny = axis === "x" ? -sin : cos;
+  const project = (p: { x: number; y: number }) => p.x * nx + p.y * ny;
+  let min = Infinity, max = -Infinity;
+  for (const c of part.contours) for (const p of c.points) {
+    const v = project(p);
+    min = Math.min(min, v);
+    max = Math.max(max, v);
+  }
+  const contours = part.contours.map(c => ({
+    ...c,
+    points: c.points.map(p => {
+      const shift = min + max - 2 * project(p);
+      return { x: p.x + shift * nx, y: p.y + shift * ny };
+    }),
+  }));
+  return {
+    ...job,
+    parts: job.parts.map(p => p === part ? { ...p, contours } : p),
+    sheets: job.sheets.map(sheet => {
+      if (!sheet.cutPicks?.length) return sheet;
+      const copies = new Set(sheet.placements.filter(p => p.partId === partId).map(p => p.id));
+      if (!copies.size) return sheet;
+      const cutPicks = sheetCutPicks(job, sheet).map(pick => copies.has(pick.placementId)
+        ? { ...pick, geometryKey: cutGeometryKey(contours[pick.contourIndex]) }
+        : pick);
+      return { ...sheet, cutPicks };
+    }),
+  };
+}
 
 /** Apply a preset snapshot to the active part/sheet, retaining compatible placements. */
 export function applyJobMaterial(job: Job, view: JobView, preset: JobMaterial): Job {
@@ -223,7 +263,11 @@ export function editView(job: Job, view: JobView, next: Project): Job {
   } else {
     const sheet = updated.sheets.find((s) => s.id === view.id)!;
     sheet.stock = next.stock;
-    if (updated.sharedSetup) for (const s of updated.sheets) s.stock = {...s.stock, width: next.stock.width, height: next.stock.height, margin: next.stock.margin, spacing: next.stock.spacing};
+    if (updated.sharedSetup) for (const s of updated.sheets) s.stock = {
+      ...s.stock,
+      ...(!updated.independentSheetSizes && { width: next.stock.width, height: next.stock.height }),
+      margin: next.stock.margin, spacing: next.stock.spacing,
+    };
     const before = new Map(sheet.placements.map((i) => [i.id, i]));
     sheet.placements = [];
     for (const p of next.parts) {

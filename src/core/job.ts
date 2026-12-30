@@ -18,6 +18,7 @@ import {
   id,
   newProject,
   partSchema,
+  glassColorSchema,
   contourSchema,
   pointSchema,
   projectSchema,
@@ -67,6 +68,7 @@ export const placementSchema = z.object({
   scale: z.number().positive().max(1000),
 });
 export const sheetSchema = z.object({
+  glassColor: glassColorSchema.optional(),
   cutPicks: projectSchema.shape.cutPicks,
   id: z.string().min(1),
   enforceSpacing: z.boolean().optional(),
@@ -92,6 +94,7 @@ const jobFields = z.object({
   machineSettings: machineSettingsSchema.optional(),
   nesting: projectSchema.shape.nesting,
   sharedSetup: z.boolean().optional(),
+  independentSheetSizes: z.boolean().optional(),
   tabRules: tabRulesSchema.optional(),
   cutOrder: projectSchema.shape.cutOrder,
   materials: z.array(jobMaterialSchema).min(1).max(5000),
@@ -128,8 +131,8 @@ function normalizeJob(job: z.infer<typeof jobFields>) {
     sheets: job.sheets.map((s) => {
       if (
         s.materialId === base.id &&
-        s.stock.width === first.stock.width &&
-        s.stock.height === first.stock.height &&
+        (job.independentSheetSizes || (s.stock.width === first.stock.width &&
+          s.stock.height === first.stock.height)) &&
         s.stock.margin === first.stock.margin &&
         s.stock.spacing === first.stock.spacing &&
         s.workOrigin === first.workOrigin &&
@@ -141,8 +144,8 @@ function normalizeJob(job: z.infer<typeof jobFields>) {
         materialId: base.id,
         stock: {
           ...s.stock,
-          width: first.stock.width,
-          height: first.stock.height,
+          width: job.independentSheetSizes ? s.stock.width : first.stock.width,
+          height: job.independentSheetSizes ? s.stock.height : first.stock.height,
           margin: first.stock.margin,
           spacing: first.stock.spacing,
         },
@@ -288,6 +291,7 @@ export const materialLibrarySchema = z.object({
   displayUnits: z.enum(["mm", "in"]).optional(),
   defaultMachine: z.enum(["desktop", "pro"]).optional(),
   showFileLabels: z.boolean().optional(),
+  stainedGlass: z.boolean().optional(),
   layouts: z
     .array(z.object({ id: z.string(), name: z.string(), job: jobSchema }))
     .max(100)

@@ -14,6 +14,8 @@ const tabDimensions = {
   count: z.number().int().min(0).max(20),
 };
 export const contourRuleSchema = z.object({
+  pierceOnlyExtra: z.number().nonnegative().max(60),
+  thinSlots: z.boolean(),
   ...tabDimensions,
   maxPartArea: maxTabAreaSchema.nullable(),
   lead: leadLengthSchema,
@@ -108,7 +110,9 @@ export const materialSchema = z.object({
   leadInOverlap: z.number().nonnegative().max(30).optional(),
   leadOutOverlap: z.number().nonnegative().max(30).optional(),
 });
+export const glassColorSchema = z.string().regex(/^#[0-9a-f]{6}$/i);
 export const partSchema = z.object({
+  glassColor: glassColorSchema.optional(),
   cutPriority: cutPrioritySchema.optional(),
   stepSource: z
     .object({

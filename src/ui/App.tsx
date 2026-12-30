@@ -40,6 +40,7 @@ import { NestingSettings } from "./NestingSettings";
 import { NestingResults, type NestingComparison } from "./NestingResults";
 import { NestingProgressPanel } from "./NestingProgressPanel";
 import type { NestingProgress } from "../core/job-nesting";
+import { glassMismatch, glassNestingJob } from "../core/glass-nesting";
 import { MachineSettingsEditor } from "./MachineSettingsEditor";
 import {
   defaultMachineSettings,
@@ -85,6 +86,8 @@ import {
   AlertTriangle,
   Briefcase,
   Database,
+  FlipHorizontal2,
+  FlipVertical2,
 } from "lucide-react";
 import {
   makePart,
@@ -110,6 +113,7 @@ type Mode =
   | "mcp"
   | "machine";
 import { JobSetup } from "./JobSetup";
+import { GlassColor, jobColors } from "./GlassColor";
 import { JobPanel } from "./JobPanel";
 import { MaterialsDatabase } from "./MaterialsDatabase";
 import { StepFaceSelector } from "./StepFaceSelector";
@@ -132,6 +136,7 @@ import {
 } from "../core/job";
 import {
   editView,
+  mirrorPart,
   changeJobMachine,
   applyJobMaterial,
   newDefinition,
@@ -310,13 +315,12 @@ export default function App() {
       setJob((previous) => parseJobEdit(previous, { ...previous, nameUnits: u.unit }));
   }, [job.nameMode, job.nameUnits, u.unit]);
   const showFileLabels = library.showFileLabels ?? true;
+  const stainedGlass = library.stainedGlass ?? false;
+  const colors = useMemo(() => stainedGlass ? jobColors(job) : [], [stainedGlass, job.parts, job.sheets]);
   const workOrigin = useMemo(
     () => activeSheet ? workOriginPoint(activeSheet, project.parts) : { x: 0, y: 0 },
     [activeSheet, project.parts],
   );
-  useEffect(() => {
-    window.jobFiles?.updateViewPreferences({ units: u.unit, showFileLabels });
-  }, [u.unit, showFileLabels]);
   const [libraryReady, setLibraryReady] = useState(false);
   const [libraryLoadError, setLibraryLoadError] = useState("");
   const [libraryLoadAttempt, setLibraryLoadAttempt] = useState(0);
@@ -610,6 +614,7 @@ export default function App() {
     window.jobFiles?.updateViewPreferences({
       units: u.unit,
       showFileLabels,
+      stainedGlass,
       canPostSheet:
         activeView.kind === "sheet" &&
         !!activeSheet?.placements.length &&
@@ -628,9 +633,17 @@ export default function App() {
     postingBusy,
     u.unit,
     showFileLabels,
+    stainedGlass,
   ]);
   async function post(sheetId?: string) {
     if (postingBusy || nestingBusy) return;
+    if (stainedGlass) {
+      for (const sheet of job.sheets) {
+        if (sheetId && sheet.id !== sheetId) continue;
+        const mismatch = glassMismatch(job, sheet);
+        if (mismatch) return notify(mismatch);
+      }
+    }
     setPostingBusy(true);
     try {
       const files = postJob(job, sheetId);
@@ -1131,6 +1144,10 @@ export default function App() {
       });
       return;
     }
+    if (command === "toggle-stained-glass") {
+      updateLibrary({ ...library, stainedGlass: !stainedGlass });
+      return;
+    }
     if (command === "toggle-labels") {
       updateLibrary({ ...library, showFileLabels: !showFileLabels });
       return;
@@ -1341,6 +1358,19 @@ export default function App() {
       return notify("Add parts first");
     if (!all && targetView.kind === "part")
       return notify("Open a sheet to nest placed copies");
+    let input: Job | Project = outputsJob ? job : { ...targetProject, nesting: job.nesting };
+    if (stainedGlass) {
+      if (outputsJob) {
+        try {
+          input = glassNestingJob(job, fill ? sheetId : undefined);
+        } catch (error) {
+          return notify((error as Error).message);
+        }
+      } else {
+        const mismatch = glassMismatch(job, job.sheets.find(s => s.id === targetView.id)!);
+        if (mismatch) return notify(mismatch);
+      }
+    }
     const snapshot = job,
       viewAtStart = targetView;
     nestingStarted.current = Date.now();
@@ -1445,7 +1475,7 @@ export default function App() {
       worker.postMessage({
         fillSheetId: fill ? sheetId : undefined,
         processors, native,
-        value: outputsJob ? job : { ...targetProject, nesting: job.nesting },
+        value: input,
         rotate,
       });
     };
@@ -1879,6 +1909,7 @@ export default function App() {
       action: () => documentAction("import-settings"),
     },
     { name: "Display units: inches", action: () => documentAction("units-in") },
+    { name: stainedGlass ? "Disable stained glass mode" : "Enable stained glass mode", action: () => documentAction("toggle-stained-glass") },
     {
       name: "Display units: millimeters",
       action: () => documentAction("units-mm"),
@@ -2149,6 +2180,12 @@ export default function App() {
                     </select>
                   </label>
                 )}
+                {stainedGlass && mode === "part" && definition && (
+                  <GlassColor label={`Part color ${definition.name}`} value={definition.glassColor}
+                    colors={colors} onChange={glassColor => editJob({
+                      ...job, parts: job.parts.map(p => p.id === definition.id ? {...p, glassColor} : p),
+                    })} />
+                )}
                 {mode === "job" && (
                   <JobActions
                     job={job}
@@ -2363,6 +2400,26 @@ export default function App() {
                         </section>
                       </SettingsScope>
                     ) : null}
+                    {mode === "part" && partPanel === "geometry" && definition && (
+                      <section>
+                        <h3>Mirror part</h3>
+                        <div className="button-row">
+                          {(["x", "y"] as const).map(axis => (
+                            <button key={axis}
+                              disabled={!definition.contours.length || draft.length > 0}
+                              onClick={() => {
+                                editJob(mirrorPart(job, definition.id, axis));
+                                setTool("select");
+                                setControlsId(null);
+                              }}>
+                              {axis === "x"
+                                ? <><FlipHorizontal2 size={16} /> Left / right</>
+                                : <><FlipVertical2 size={16} /> Top / bottom</>}
+                            </button>
+                          ))}
+                        </div>
+                      </section>
+                    )}
                     {mode === "part" && partPanel === "geometry" ? (
                       <section>
                         <h3>IMPORT & CREATE</h3>
@@ -2739,6 +2796,7 @@ export default function App() {
             )}
             {mode === "job" ? (
               <JobSetup
+                colors={stainedGlass ? colors : undefined}
                 onMessage={notify}
                 onMaterialEdit={(mode, material) => {
                   const existing = matchingDefaultMaterial(library, material);
@@ -2852,6 +2910,7 @@ export default function App() {
                     }}
                     controlsId={controlsId}
                     showLabels={showFileLabels}
+                    stainedGlass={stainedGlass}
                     showPaths={!!sheetToolpaths[sheet.id]}
                     onCutPicks={(cutPicks) => editJob({
                       ...job,
@@ -3457,13 +3516,14 @@ export default function App() {
                           >
                             <path
                               d={contours
+                                .filter(c => !stainedGlass || !p.glassColor || c.closed)
                                 .map(
                                   (c) =>
                                     `M${c.points.map((v) => `${v.x},${v.y}`).join(" L")}${c.closed ? " Z" : ""}`,
                                 )
                                 .join(" ")}
                               fill={
-                                p.id === selected ? "#e7a66c22" : "#7d9ba014"
+                                stainedGlass && p.glassColor ? p.glassColor : p.id === selected ? "#e7a66c22" : "#7d9ba014"
                               }
                               fillRule="evenodd"
                               pointerEvents={definition && (tool === "tabs" || tool === "entry") ? "none" : undefined}
@@ -3474,6 +3534,10 @@ export default function App() {
                                 strokeWidth: p.id === selected ? 1.8 : 1.2,
                               }}
                             />
+                            {stainedGlass && p.glassColor && contours.filter(c => !c.closed).map((c, i) => (
+                              <polyline key={i} points={c.points.map(v => `${v.x},${v.y}`).join(" ")}
+                                fill="none" stroke={p.glassColor} strokeWidth={2} vectorEffect="non-scaling-stroke" />
+                            ))}
                             {definition && partPanel === "cuts" && (
                               <path
                                 data-layer="contour-hit-area"

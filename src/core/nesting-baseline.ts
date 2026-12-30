@@ -1,9 +1,9 @@
-import type { Job } from "./job";
+import type { NestingJob } from "./glass-nesting";
 import type { Project } from "./model";
 import { nestJobDetailed, type NestingProgress } from "./job-nesting";
 import { nestSheetDetailed } from "./sheet-nesting";
 
-export type Workspace = Job | Project;
+export type Workspace = NestingJob | Project;
 export type Progress = (
   progress: NestingProgress,
   checkpoint?: Workspace,

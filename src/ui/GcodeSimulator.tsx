@@ -10,10 +10,14 @@ const duration = (s: number) =>
 export function GcodeSimulator({
   job,
   sheet,
+  stockColor,
+  glassPreview,
   onClose,
 }: {
   job: Job;
   sheet: Sheet;
+  stockColor?: string;
+  glassPreview?: React.ReactNode;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null),
@@ -273,9 +277,10 @@ export function GcodeSimulator({
                   y={sheet.wcs.y}
                   width={sheet.stock.width}
                   height={sheet.stock.height}
-                  fill="#223236"
+                  fill={stockColor ?? "#223236"}
                   stroke="#91aca9"
                 />
+                {glassPreview && <g transform={`translate(${sheet.wcs.x} ${sheet.wcs.y})`}>{glassPreview}</g>}
                 <path
                   vectorEffect="non-scaling-stroke"
                   d={fullCutPath}

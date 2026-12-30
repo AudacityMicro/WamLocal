@@ -1,3 +1,4 @@
+import { GlassColor } from "./GlassColor";
 import { NumericInput } from "./NumericInput";
 import { PartThumbnail } from "./PartThumbnail";
 import { JobSettings } from "./JobSettings";
@@ -19,6 +20,7 @@ import { SettingsScope } from "./SettingDefaults";
 export function JobSetup({
   job,
   library,
+  colors,
   onChange,
   onOpen,
   onUpload,
@@ -47,6 +49,7 @@ export function JobSetup({
   nestingBusy?: boolean;
   job: Job;
   library: MaterialLibrary;
+  colors?: string[];
   onChange: (job: Job) => void;
   onOpen: (view: JobView) => void;
   onUpload: () => void;
@@ -99,9 +102,10 @@ export function JobSetup({
               {job.parts.length} parts · {job.sheets.length} sheets
             </span>
           </div>
-          <div className="setup-table">
+          <div className={colors ? "setup-table glass-mode" : "setup-table"}>
             <div className="setup-row setup-labels">
               <span>Part</span>
+              {colors && <span>Color</span>}
               <span>Quantity</span>
               <span>Actions</span>
               <span>Placed</span>
@@ -115,9 +119,16 @@ export function JobSetup({
                   className="part-name-button"
                   onClick={() => select(p.id)}
                 >
-                  <PartThumbnail contours={p.contours} />
+                  <PartThumbnail contours={p.contours} color={colors && p.glassColor} />
                   <span>{p.name}</span>
                 </button>
+                {colors && (
+                  <GlassColor label={`Part color ${p.name}`} value={p.glassColor} colors={colors}
+                    onChange={glassColor => onChange({
+                      ...job,
+                      parts: job.parts.map(a => a.id === p.id ? { ...a, glassColor } : a),
+                    })} />
+                )}
                 <NumericInput
                   aria-label={`Quantity ${p.name}`}
                   integer
@@ -281,6 +292,7 @@ export function JobSetup({
       )}
       <div className="job-sheets">
         <JobPanel
+          colors={colors}
           sheetsOnly
           renderPreview={
             renderSheetPreview && ((sheet) => renderSheetPreview(sheet, counts))

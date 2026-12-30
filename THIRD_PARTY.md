@@ -8,6 +8,7 @@ Direct runtime components:
 
 | Component | License | Role |
 | --- | --- | --- |
+| [Delaunator](https://github.com/mapbox/delaunator) and robust-predicates | ISC and Unlicense, see `licenses/` | Thin slot centerlines |
 | [Electron](https://github.com/electron/electron) | MIT, plus bundled Chromium/Node notices | Desktop runtime |
 | [electron-updater](https://github.com/electron-userland/electron-builder) | MIT | User-requested GitHub release checks and Windows installer updates |
 | [fflate](https://github.com/101arrowz/fflate) | MIT | ZIP download for batch posting in the browser build |

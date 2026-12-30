@@ -369,7 +369,9 @@ export function planForPosting(
               )),
         );
       const warning = footprint(start);
-      if (warning || footprint(exit))
+      if (cp.singleKerf)
+        issues.push(`${own.name}: thin slots use single-kerf centerlines. Cuts may be wider than drawn. Check remaining bridges.`);
+      else if (warning || footprint(exit))
         issues.push(
           `${own.name}: pierce or stop footprint may alter a finished cut profile. Increase lead length or move the entry.`,
         );
@@ -595,7 +597,7 @@ export function postJob(value: Job, sheetId?: string): PostedFile[] {
     const project = sheetProject(job, sheet.id),
       prepared = planForPosting(project);
     const blocking = prepared.issues.filter(
-      (s) => !/lead length reduced|pierce or stop footprint may alter/i.test(s),
+      (s) => !/lead length reduced|pierce or stop footprint may alter|thin slots use single-kerf/i.test(s),
     );
     if (!prepared.operations.length) blocking.push("No cuttable toolpaths.");
     for (const part of project.parts)

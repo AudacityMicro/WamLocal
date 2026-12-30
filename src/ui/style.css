@@ -1432,6 +1432,12 @@ section h3 {
   border-radius: 6px;
   overflow: hidden;
 }
+.sheet-warning {
+  padding: 8px 12px;
+  background: #483329;
+  color: #ffd3a9;
+  font-size: 12px;
+}
 .sheet-preview-toolbar {
   display: flex;
   gap: 5px;
@@ -1862,3 +1868,31 @@ section h3 {
 .job-tab .close-job-tab:hover { color:#ffb184; background:#ffffff10; }
 .new-job-tab { border:0; background:transparent; border-radius:0; padding:5px 16px; font-size:23px; flex-shrink:0; }
 input[role="spinbutton"][aria-invalid="true"] { border-color:#ed9375; }
+
+.setup-table.glass-mode .setup-row {
+  grid-template-columns: minmax(160px, 1fr) 110px 90px 145px 80px;
+}
+.glass-color { display:flex; align-items:center; gap:7px; font-size:12px; }
+.glass-color span {
+  width: 17px; height: 17px; border:1px solid #ffffff65; border-radius:4px;
+}
+.glass-color span:not([style]) {
+  background: linear-gradient(135deg, transparent 45%, #e2a279 45% 55%, transparent 55%);
+}
+.glass-picker {
+  position:fixed; margin:0; width:250px; padding:0; max-height:calc(100vh - 16px);
+  background:#1c272d; color:#edf5fa; border:1px solid #50626b; border-radius:9px;
+  box-shadow:0 10px 32px #0008; font-size:12px; overflow:auto;
+}
+.glass-picker > div { padding:13px; overflow-wrap:anywhere; }
+.glass-picker h4 { margin:10px 0 5px; color:#acbec7; }
+.glass-swatches {
+  display:grid; grid-template-columns: repeat(6, 1fr); gap:5px;
+  max-height:98px; overflow:auto; padding:3px;
+}
+.glass-swatches button {
+  height:27px; padding:0; border:1px solid #ffffff40; border-radius:4px;
+}
+.glass-swatches button:is(:hover, [aria-pressed=true]) { outline:2px solid white; }
+.glass-custom { display:grid; grid-template-columns:35px 1fr auto; gap:6px; margin:10px 0; }
+.glass-custom input { min-width:0; width:100%; height:32px; padding:4px; }

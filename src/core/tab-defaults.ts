@@ -16,6 +16,8 @@ export function contourCutDefaults(
 ) {
   const overrides = rules?.[role];
   return {
+    pierceOnlyExtra: overrides?.pierceOnlyExtra ?? 1,
+    thinSlots: overrides?.thinSlots ?? true,
     width: overrides?.width ?? rules?.width ?? material.tabWidth,
     count: overrides?.count ?? rules?.count ?? material.tabCount,
     maxPartArea:
@@ -38,6 +40,8 @@ export function contourProcess(project: Project, part: Part, contour: Contour) {
   );
   return {
     ...base,
+    pierceOnlyExtra: rules.pierceOnlyExtra,
+    thinSlots: rules.thinSlots,
     kerf: project.machineSettings?.kerf ?? base.kerf,
     abrasive: project.machineSettings?.abrasive ?? base.abrasive,
     tabCount: rules.count,

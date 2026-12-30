@@ -34,6 +34,9 @@ jobs:
         shell: pwsh
         run: |
           $env:WAM_MCP_EXE = Join-Path $PWD 'release/win-unpacked/Wam Local.exe'
+          $env:WAM_ELECTRON_EXE = $env:WAM_MCP_EXE
+          npm run verify:electron
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npx tsx scripts/verify-mcp-guide.ts
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npx tsx scripts/verify-mcp-workbench.ts

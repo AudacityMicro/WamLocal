@@ -1,4 +1,5 @@
 import { occupiedFootprint, rotationAngles } from "./advanced-nesting";
+import { glassKey, type NestingJob } from "./glass-nesting";
 import {
   definitionContours,
   BED,
@@ -57,11 +58,15 @@ export type RunEngine = (
   deadline: number,
   workers?: number,
 ) => Promise<EngineReply>;
-const isJob = (v: Workspace): v is Job => "sheets" in v;
+const isJob = (v: Workspace): v is NestingJob => "sheets" in v;
 
 function prepare(value: Workspace, rotate: boolean, seed: number) {
   const cfg = searchSettings(value.nesting);
   const template = isJob(value) ? value.sheets[0] : undefined;
+  // Single-stock solvers cannot enforce distinct sheet colors.
+  if (isJob(value) && value.matchGlassColors &&
+      (value.parts.some(p => p.quantity && glassKey(p) !== glassKey(template!)) ||
+       value.sheets.some(s => glassKey(s) !== glassKey(template!)))) return;
   // Preparation only needs sheet settings. Requested copies are expanded below.
   const project = isJob(value)
     ? sheetProject(

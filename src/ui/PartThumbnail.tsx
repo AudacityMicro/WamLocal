@@ -4,8 +4,10 @@ import type { Contour } from "../core/model";
 /** Fit source geometry independently of its sheet placement, with visible holes. */
 export const PartThumbnail = memo(function PartThumbnail({
   contours,
+  color,
 }: {
   contours: Contour[];
+  color?: string;
 }) {
   const drawing = useMemo(() => {
     let left = Infinity,
@@ -49,8 +51,8 @@ export const PartThumbnail = memo(function PartThumbnail({
         <>
           <path
             d={drawing.closed}
-            fill="currentColor"
-            fillOpacity=".18"
+            fill={color ?? "currentColor"}
+            fillOpacity={color ? 1 : .18}
             fillRule="evenodd"
             stroke="currentColor"
             strokeWidth="1.2"
@@ -59,7 +61,7 @@ export const PartThumbnail = memo(function PartThumbnail({
           <path
             d={drawing.open}
             fill="none"
-            stroke="currentColor"
+            stroke={color ?? "currentColor"}
             strokeWidth="1.2"
             vectorEffect="non-scaling-stroke"
           />

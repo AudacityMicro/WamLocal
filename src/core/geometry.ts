@@ -1,6 +1,7 @@
 import { contourCutMode, effectivePierceDiameter } from "./model";
 import { contourProcess, minimumHoleTabArea } from "./tab-defaults";
 import { leadInStart, smallHolePierce } from "./lead-in";
+import { slotCenterlines } from "./slot-centerline";
 import { searchBudget } from "./nesting-search";
 import ClipperLib from "clipper-lib";
 import { packSheet, partsOverlap } from "./nesting";
@@ -120,6 +121,7 @@ export type Plan = {
     process: Project["material"];
     moves: Move[];
     pierceOnly?: boolean;
+    singleKerf?: boolean;
   }[];
   moves: Move[];
   cutLength: number;
@@ -228,11 +230,27 @@ export function plan(project: Project): Plan {
                 p.definitionId ? p.rotation : 0,
               )
             : offset(c, delta + allowance);
-        const pierceOnly = !result.length && c.closed && c.hole && delta < 0;
-        if (!result.length && !pierceOnly)
+        const inwardHole = c.closed && c.hole && delta < 0;
+        const originalArea = Math.abs(area(c.points));
+        // A narrow character can leave tiny disconnected offset loops at its
+        // corners. Follow the original stroke instead of cutting those islands.
+        const strokes = inwardHole && process.thinSlots &&
+          !allowance && !(c.tabMode === "manual" && tabTargets.length) &&
+          !useAutomaticTabs &&
+          result.reduce((sum, r) => sum + Math.abs(area(r.points)), 0) < originalArea * .10 &&
+          !source.get(p.id)!.some((other,i) => i !== contourIndex && other.closed &&
+            pointInPaths([c.points], other.points[0]))
+          ? slotCenterlines(c.points, originalArea, process.kerf) : [];
+        const singleKerf = strokes.length > 0;
+        const pierceOnly = !singleKerf && !result.length && inwardHole;
+        if (!result.length && !pierceOnly && !singleKerf)
           issues.push(`${p.name}: kerf compensation removes a contour.`);
-        return (pierceOnly ? [c] : result).map((contour) => ({
+        const paths = singleKerf
+          ? strokes.map(points => ({ ...c, points, closed: false, cut: "centerline" as const }))
+          : pierceOnly ? [c] : result;
+        return paths.map((contour) => ({
           pierceOnly,
+          singleKerf,
           p,
           c:
             entry && contour.closed
@@ -240,8 +258,10 @@ export function plan(project: Project): Plan {
               : contour,
           tabTargets,
           contourIndex,
-          cutMode,
-          process,
+          cutMode: singleKerf ? "centerline" as const : cutMode,
+          process: pierceOnly
+            ? { ...process, pierce: process.pierce + process.pierceOnlyExtra }
+            : process,
           automaticTabsAllowed,
         }));
       }),
@@ -264,6 +284,7 @@ export function plan(project: Project): Plan {
     process,
     automaticTabsAllowed,
     pierceOnly,
+    singleKerf,
   } of paths) {
     const firstMove = moves.length;
     if (pierceOnly) {
@@ -438,6 +459,7 @@ export function plan(project: Project): Plan {
       contourIndex,
       contour: c,
       process,
+      ...(singleKerf ? { singleKerf: true } : {}),
       moves: moves.slice(firstMove),
     });
   }
